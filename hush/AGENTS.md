@@ -262,6 +262,18 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   是 microtask，在下一帧画出来之前就把 `.hush-vinyl-active` 挂上，所以歌单序号 / 时间数字
   **不会先闪一下再消失**（`IntersectionObserver` 慢好几帧，这正是之前「数字残留一会儿」的原因）；
   退 —— `IntersectionObserver` 为准，延迟 300ms 再收，避开进/退场动画期间封面 `0×0` 的抖动。
+- **退出全屏要用"交叉淡出"而不是硬切**（v6.6.4，用户反馈退出时有一段卡顿）：
+  - 一检测到要退出（`scheduleVinylActive(false)`）就挂 `<html>.hush-vinyl-leaving`：
+    普通页内容立刻 `visibility: visible`，并让 **`main[class*="right-container"]` 这一层**
+    做 200ms opacity 淡入。只给这一层挂动画：给每个
+    `[class*="should-hide-under-vinyl-mode"]` 都挂会造出好几层嵌套合成层，反而 55ms 一帧。
+  - 同一个时刻调 `applyBackdropTuning(false)`：背景配色从"全屏档"用 rAF 插值到
+    "普通页档"（`tweenBackdropParams`，280ms）。以前是等 300ms 后撤类那一瞬间硬换色，
+    看起来像"退出后背景晚半秒才变暗"。
+  - 300ms 后撤 `.hush-vinyl-active` 和 `.hush-vinyl-leaving`。
+  - 实测（1592×909 headless，rAF 帧间隔）：退出过程最差帧 20–21ms；**把插件关掉、
+    只用站点自己的全屏**做对照也是 30ms 一帧——所以剩下那一帧重绘是站点自己的，
+    我们能做的是把它藏在淡出后面，而不是消灭它。
 
 **全屏底栏自动隐藏**（`startVinylBarWatcher` + `SKIN_CSS` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，

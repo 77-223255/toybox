@@ -473,6 +473,23 @@ const SKIN_CSS = `
   html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] * {
     visibility: hidden !important;
   }
+  /* 退出全屏：普通页内容立刻重新可见并淡入（此时全屏封面还在自己的淡出动画里），
+     把「整页重绘」那一帧藏在封面后面。只给最外层容器挂动画，后代只是翻
+     visibility —— 否则几千个元素各自动画 opacity，反而更卡。
+     .hush-vinyl-leaving 只活 300ms，由 player.js 的 scheduleVinylActive 维护。 */
+  html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"],
+  html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"] * {
+    visibility: visible !important;
+  }
+  /* 只让「装着整个页面内容」的那一层做 opacity 动画（一次重绘 + 一个合成层）。
+     给每个带这个类的容器都挂动画会造出好几层嵌套的合成层，反而更卡。 */
+  html.hush-vinyl-leaving main[class*="right-container"] {
+    animation: hush-content-in 200ms ease-out both;
+  }
+  @keyframes hush-content-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
   /* 站点在 CoverBackgroundContainer 里放了一层全屏 25% 黑纱（.mask, position:fixed），
      普通页它 opacity 0，全屏时变成 1 —— 就是全屏「比非全屏灰」的原因，直接摘掉。 */
   html.hush-vinyl-active [class*="CoverBackgroundContainer"] .mask {

@@ -31,19 +31,28 @@ function applyVinylActive(active) {
 //        IntersectionObserver 要等布局/交叉计算，慢好几帧，正是之前数字会停留一会儿的原因。
 //   退 —— 延迟 300ms 再收，避开进场/退场动画期间封面 0×0 的抖动，防止背景闪黑。
 let vinylOffTimer = 0;
+// 退出全屏时先挂上：普通页内容立刻淡入（藏在全屏封面的淡出后面），
+// 300ms 后再撤掉全屏布局类，避免那一帧整页重绘在封面消失后才发生。
+const VINYL_LEAVING_CLASS = 'hush-vinyl-leaving';
 function scheduleVinylActive(active) {
+  const html = document.documentElement;
   if (active) {
     if (vinylOffTimer) {
       clearTimeout(vinylOffTimer);
       vinylOffTimer = 0;
     }
+    html.classList.remove(VINYL_LEAVING_CLASS);
     applyVinylActive(true);
     return;
   }
   if (!vinylActive || vinylOffTimer) return;
+  html.classList.add(VINYL_LEAVING_CLASS);
+  // 配色跟着页面一起淡回去（不等 300ms 后撤类那一帧才"啪"地变色）
+  applyBackdropTuning(false);
   vinylOffTimer = window.setTimeout(() => {
     vinylOffTimer = 0;
     applyVinylActive(false);
+    document.documentElement.classList.remove(VINYL_LEAVING_CLASS);
   }, 300);
 }
 
@@ -102,7 +111,7 @@ function stopVinylObserver() {
   }
   vinylTargets = [];
   vinylActive = false;
-  document.documentElement.classList.remove('hush-vinyl-active');
+  document.documentElement.classList.remove('hush-vinyl-active', VINYL_LEAVING_CLASS);
   applyBackdropTuning(); // 配色从「全屏档」切回「普通页档」
 }
 

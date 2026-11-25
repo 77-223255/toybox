@@ -163,27 +163,69 @@ function amlbgCtor() {
 //             彩度高（大红大紫）要多压（实测红封面 0.42 太炸、0.53 刚好），
 //             彩度低（黑白 / 白底封面）要少压（压到 0.6 就只剩一片中灰）。
 // 站点那层 25% 黑纱已经在全屏里摘掉了，所以 scrim 是唯一变量。
-function applyBackdropTuning() {
+// 配色过渡：全屏档和普通页档差别挺大，直接 setParameters 会像"啪"地换了个色，
+// 尤其在退出全屏时（页面正在淡入，背景却晚半秒才变暗）。这里用 rAF 把三个颜色
+// 参数插值过去 —— amlbg 每帧从 parameters 读值，所以逐帧改就是平滑过渡。
+let tuneRaf = 0;
+
+function cancelBackdropTween() {
+  if (tuneRaf) {
+    cancelAnimationFrame(tuneRaf);
+    tuneRaf = 0;
+  }
+}
+
+function tweenBackdropParams(target, duration) {
   if (!backdrop) return;
-  const vinyl = document.documentElement.classList.contains('hush-vinyl-active');
+  cancelBackdropTween();
+  const keys = ['blackScrim', 'saturationScale', 'brightness'];
+  const from = {};
+  keys.forEach((k) => { from[k] = backdrop.parameters[k]; });
+  const settled = keys.every((k) => Math.abs(from[k] - target[k]) < 0.001);
+  if (settled || !duration) {
+    backdrop.setParameters(target);
+    return;
+  }
+  const t0 = performance.now();
+  const step = () => {
+    if (!backdrop) {
+      tuneRaf = 0;
+      return;
+    }
+    const p = Math.min(1, (performance.now() - t0) / duration);
+    const e = 1 - (1 - p) * (1 - p); // easeOutQuad
+    const next = {};
+    keys.forEach((k) => { next[k] = from[k] + (target[k] - from[k]) * e; });
+    backdrop.setParameters(next);
+    tuneRaf = p < 1 ? requestAnimationFrame(step) : 0;
+  };
+  tuneRaf = requestAnimationFrame(step);
+}
+
+// vinylOverride：退出全屏时页面内容已经淡入，但 hush-vinyl-active 还没撤，
+// 这时要能显式指定"切到普通页那套配色"，不能等类被摘掉。
+function applyBackdropTuning(vinylOverride) {
+  if (!backdrop) return;
+  const vinyl = typeof vinylOverride === 'boolean'
+    ? vinylOverride
+    : document.documentElement.classList.contains('hush-vinyl-active');
   const lum = backdropLum;
   const chroma = backdropChroma;
-  backdrop.setParameters(
-    vinyl
-      ? {
-          // 几乎只看彩度：彩度高（大红大紫）要多压，不然刺眼；
-          // 彩度低（黑白封面、白底封面）要少压，不然就只剩一片中灰——
-          // 少压之后封面上那点若有若无的暖色/冷色才透得出来，不会「灰黑」。
-          blackScrim: clampNum(0.28 + chroma * 0.36, 0.28, 0.62),
-          saturationScale: 1.9,
-          brightness: 1.02,
-        }
-      : {
-          blackScrim: clampNum(0.56 + lum * 0.22, 0.56, 0.8),
-          saturationScale: 1.15,
-          brightness: 1,
-        },
-  );
+  // 全屏档：几乎只看彩度 —— 彩度高（大红大紫）要多压，不然刺眼；彩度低
+  // （黑白 / 白底封面）要少压，压到 0.6 就只剩一片中灰，那点若隐若现的
+  // 暖色/冷色就透不出来了。普通页档：低饱和 + 正常亮度 + 压得狠一点，方便读字。
+  const target = vinyl
+    ? {
+        blackScrim: clampNum(0.28 + chroma * 0.36, 0.28, 0.62),
+        saturationScale: 1.9,
+        brightness: 1.02,
+      }
+    : {
+        blackScrim: clampNum(0.56 + lum * 0.22, 0.56, 0.8),
+        saturationScale: 1.15,
+        brightness: 1,
+      };
+  tweenBackdropParams(target, 280);
 }
 
 function startBackdrop() {
@@ -221,6 +263,7 @@ function startBackdrop() {
 
 function stopBackdrop() {
   backdropRun++;
+  cancelBackdropTween();
   if (backdrop) {
     try {
       backdrop.destroy();
