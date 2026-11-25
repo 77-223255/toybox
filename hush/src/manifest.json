@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hush",
-  "version": "6.3.1",
+  "version": "6.4.0",
   "description": "Hush — quiet the noise: declutter the Netease Music WebPlayer with an Apple Music dark theme and arrow-key playback control, and give Hacker News a dark theme with larger type.",
   "permissions": ["activeTab", "storage"],
   "content_scripts": [

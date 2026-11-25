@@ -95,36 +95,83 @@ const SIDEBAR_CSS = `
     font-weight: 600 !important;
   }
 
-  /* ── 普通页面：整页背景 = 当前封面放大模糊（Apple Music 式环境色），不再是黑灰底 ──
-     - body 自身背景透明，封面画在 body::before 固定层上（z-index:-1 → 内容之下），
-       封面 URL 由 JS 写进 --hush-album-cover（普通页 / 全屏页共用同一张）；
-     - 只压一层轻的暗色渐变（0.4 → 0.58，用户嫌原来的 0.55/0.72 太灰）+ 饱和/微提亮，
-       保证白字可读又不至于灰蒙蒙；图片本身是模糊的静态层，不耗性能；
-     - 页面自己的黑底（StyledBackground）和专辑页的内联渐变都让开，露出这层；
-     - 全屏页另有自己的不透明背景（见下面 CoverBackgroundContainer 那一段）。── */
+  /* ── 普通页面：整页背景 = Apple Music 式「流动色块 mesh」──
+     颜色来自 JS 自己从封面缩略图里聚出来的 3 个主色（OKLab k-means，详见
+     extractPalette()）；这里只有一个很暗的底色 + 3 个径向渐变「色块」，
+     色块用 transform 缓慢漂移（合成层动画，不重绘渐变、没有 blur 滤镜）。
+     比「封面糊上去」干净，也不会像站点那套主色一样发灰。 */
   html {
-    background: ${BG_BASE} !important;
+    background: #08080a !important;
   }
   html body {
     background: transparent !important;
   }
-  html body::before {
-    content: "";
+  #hush-mesh {
     position: fixed;
-    inset: -10%;
+    inset: 0;
     z-index: -1;
-    background-image: linear-gradient(rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.54)), var(--hush-album-cover, none);
-    background-size: cover;
-    background-position: center;
-    filter: blur(45px) saturate(1.6) brightness(1.06);
+    overflow: hidden;
     pointer-events: none;
+    background-color: var(--hush-mesh-base, #08080a);
+    opacity: 0;
+    transition: opacity 0.8s ease;
   }
+  #hush-mesh.hush-mesh-on {
+    opacity: 1;
+  }
+  #hush-mesh i {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+    will-change: transform;
+  }
+  #hush-mesh i:nth-child(1) {
+    width: 64vmax;
+    height: 64vmax;
+    left: -16vmax;
+    top: -20vmax;
+    background: radial-gradient(closest-side, var(--hush-mesh-1, transparent), rgba(0, 0, 0, 0) 72%);
+    animation: hush-drift-a 64s ease-in-out infinite alternate;
+  }
+  #hush-mesh i:nth-child(2) {
+    width: 58vmax;
+    height: 58vmax;
+    right: -14vmax;
+    top: 8vmax;
+    background: radial-gradient(closest-side, var(--hush-mesh-2, transparent), rgba(0, 0, 0, 0) 72%);
+    animation: hush-drift-b 79s ease-in-out infinite alternate;
+  }
+  #hush-mesh i:nth-child(3) {
+    width: 62vmax;
+    height: 62vmax;
+    left: 18vmax;
+    bottom: -24vmax;
+    background: radial-gradient(closest-side, var(--hush-mesh-3, transparent), rgba(0, 0, 0, 0) 72%);
+    animation: hush-drift-c 71s ease-in-out infinite alternate;
+  }
+  @keyframes hush-drift-a {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(16vmax, 12vmax, 0) scale(1.15); }
+  }
+  @keyframes hush-drift-b {
+    from { transform: translate3d(0, 0, 0) scale(1.1); }
+    to { transform: translate3d(-14vmax, 10vmax, 0) scale(0.95); }
+  }
+  @keyframes hush-drift-c {
+    from { transform: translate3d(0, 0, 0) scale(0.95); }
+    to { transform: translate3d(10vmax, -16vmax, 0) scale(1.12); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #hush-mesh i {
+      animation: none !important;
+    }
+  }
+  /* 页面自己的黑底（StyledBackground）和专辑页的内联渐变都让开，露出 mesh */
   html:not(.hush-vinyl-active) body [class*="StyledBackground"],
   html:not(.hush-vinyl-active) body [class*="CoverBackgroundContainer"] {
     background: transparent !important;
     background-image: none !important;
   }
-
   /* ── 搜索框：深色底 + 反白字（站点默认透明底 + 粉紫渐变环） ── */
   html body .searchbox.searchbox {
     background-color: ${BG_SURFACE} !important;
@@ -1136,7 +1183,9 @@ function renameItems() {
     }
   });
   ensureVinylObserver();
+  ensurePaletteWatcher();
   updateAlbumBg();
+  updatePalette();
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1145,8 +1194,6 @@ function renameItems() {
 // 全屏页用它画 CoverBackgroundContainer 的模糊背景。
 // ─────────────────────────────────────────────────────────────
 const ALBUM_BG_VAR = '--hush-album-cover';
-// 底栏小封面：普通页里全屏封面容器是 0×0 / 占位图，只有这里永远是当前歌的封面
-const BAR_COVER_SELECTOR = '[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img';
 let albumBgUrl = '';
 let albumBgActive = false;
 let vinylObserver = null;
@@ -1166,11 +1213,6 @@ function isPlaceholderCover(src) {
   return !src || src.indexOf('data:') === 0 || src.indexOf('trackBlank') !== -1;
 }
 
-// 缩略图 URL（…&thumbnail=40y40…）让 CDN 给一张大图：模糊后看不出细节，但颜色才够
-function upscaleCoverUrl(src) {
-  return src.replace(/thumbnail=\d+y\d+/i, 'thumbnail=1080y1080');
-}
-
 // 按封面类型分别取图：逗号选择器列表是按“文档顺序”取第一个匹配，
 // 音乐封面里黑胶盘图的 <img> 会排在专辑封面 <img> 前面，不能用列表 / 裸 img 兜底。
 function coverImgSrc(cover) {
@@ -1181,32 +1223,15 @@ function coverImgSrc(cover) {
   return (img && (img.currentSrc || img.src)) || '';
 }
 
-// 当前歌的封面：普通页 / 全屏页都要，所以不再按「是否全屏」决定写不写
-function currentTrackCover() {
-  const covers = coverEls();
-  // 全屏时封面可见且是原图，优先用它
-  for (let i = 0; i < covers.length; i++) {
-    if (covers[i].getBoundingClientRect().width > 0) {
-      const src = coverImgSrc(covers[i]);
-      if (!isPlaceholderCover(src)) return src;
-    }
-  }
-  // 普通页：底栏小封面（40×40 缩略图）→ 换成 CDN 大图
-  const mini = document.querySelector(BAR_COVER_SELECTOR);
-  const miniSrc = mini && (mini.currentSrc || mini.src);
-  if (!isPlaceholderCover(miniSrc)) return upscaleCoverUrl(miniSrc);
-  // 最后兜底：隐藏的全屏封面里如果已经是真图
-  for (let i = 0; i < covers.length; i++) {
-    const src = coverImgSrc(covers[i]);
-    if (!isPlaceholderCover(src)) return src;
-  }
-  return '';
-}
-
-// 换歌时由 renameItems 再触发一次更新（与全屏与否无关）
+// 全屏页的背景图（普通页不用图，改用站点主色 wash）：
+// 只取「可见的全屏封面」里站点自己已经加载的那张原图，所以不产生额外请求。
+// 换歌时由 renameItems 再触发一次更新。
 function updateAlbumBg() {
-  const src = currentTrackCover();
-  if (!src) {
+  const cover = albumBgActive
+    ? coverEls().find((el) => el.getBoundingClientRect().width > 0)
+    : null;
+  const src = cover ? coverImgSrc(cover) : '';
+  if (!cover || isPlaceholderCover(src)) {
     clearAlbumBg();
     return;
   }
@@ -1214,6 +1239,279 @@ function updateAlbumBg() {
     albumBgUrl = src;
     document.documentElement.style.setProperty(ALBUM_BG_VAR, `url("${src}")`);
   }
+}
+
+// ─────────────────────────────────────────────────────────────
+// 普通页整页背景：Apple Music 式「流动 mesh」
+// 站点自己的主色（#VINYL_COVER_ELEMENT_ID 的内联主色）只是一个近似平均色，
+// 出来的背景又闷又灰，所以这里自己提色：
+//   1) 拿当前封面的 64×64 缩略图（CDN 上有跨域头，可安全画进 canvas）
+//   2) drawImage 到 32×32 OffscreenCanvas → getImageData（1024 像素）
+//   3) 在 OKLab 里跑 k=3 的加权 k-means（越鲜艳权重越高，避免被大面积灰底带跑）
+//   4) 三簇 → 三个 oklch 色块；亮度写死在中低区，保证白字可读
+// 成本：每首歌一次，≈1ms 量级；按 URL 缓存，切回去不重算。
+// 全部失败（CORS / 加载失败 / 没有封面）时保持默认的纯黑底。
+// ─────────────────────────────────────────────────────────────
+const MESH_ID = 'hush-mesh';
+const MESH_VARS = ['--hush-mesh-1', '--hush-mesh-2', '--hush-mesh-3', '--hush-mesh-base'];
+// 取色用的封面（按优先级）：底栏小缩略图 → 全屏封面 → 播客封面
+const PALETTE_COVER_SELECTOR =
+  '[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img, ' +
+  '[class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"] img, ' +
+  '[class*="VoiceCoverContainer"] .cover img';
+const PALETTE_CACHE_MAX = 64;
+const paletteCache = new Map();
+let paletteUrl = '';
+let paletteObserver = null;
+let paletteTargets = [];
+let paletteTimer = 0;
+
+function clampNum(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+// sRGB(0-255) → OKLab（L 0..1，a/b ≈ -0.4..0.4）
+function rgbToOklab(r, g, b) {
+  const lin = (v) => {
+    v /= 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const R = lin(r);
+  const G = lin(g);
+  const B = lin(b);
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return { L, a, b: bb, C: Math.hypot(a, bb) };
+}
+
+function labHue(p) {
+  let h = (Math.atan2(p.b, p.a) * 180) / Math.PI;
+  return h < 0 ? h + 360 : h;
+}
+
+// 32×32 像素 → 3 个主色（OKLab 加权 k-means；确定性初始化，不用随机数）
+function quantizePalette(data) {
+  const pts = [];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const p = rgbToOklab(data[i], data[i + 1], data[i + 2]);
+    // 纯黑 / 纯白多是封面边框、白底或封面上的大字，对“氛围色”没帮助
+    if (p.L < 0.12 || p.L > 0.94) continue;
+    p.w = 0.25 + Math.min(p.C, 0.3) * 4; // 越鲜艳越算数
+    pts.push(p);
+  }
+  if (pts.length < 24) return null;
+
+  const dist2 = (p, q) => {
+    const dL = p.L - q.L;
+    const da = p.a - q.a;
+    const db = p.b - q.b;
+    return dL * dL + da * da + db * db;
+  };
+
+  // 初始化：最鲜艳 → 离它最远 → 离两者都最远
+  let i1 = 0;
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i].C * pts[i].w > pts[i1].C * pts[i1].w) i1 = i;
+  }
+  let i2 = 0;
+  let best = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const d = dist2(pts[i], pts[i1]) * pts[i].w;
+    if (d > best) { best = d; i2 = i; }
+  }
+  let i3 = 0;
+  best = -1;
+  for (let i = 0; i < pts.length; i++) {
+    const d = Math.min(dist2(pts[i], pts[i1]), dist2(pts[i], pts[i2])) * pts[i].w;
+    if (d > best) { best = d; i3 = i; }
+  }
+
+  const K = 3;
+  const cent = [i1, i2, i3].map((i) => ({ L: pts[i].L, a: pts[i].a, b: pts[i].b }));
+  const weight = [0, 0, 0];
+  for (let iter = 0; iter < 8; iter++) {
+    const acc = cent.map(() => ({ L: 0, a: 0, b: 0, w: 0 }));
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      let bi = 0;
+      let bd = Infinity;
+      for (let k = 0; k < K; k++) {
+        const d = dist2(p, cent[k]);
+        if (d < bd) { bd = d; bi = k; }
+      }
+      const wt = p.w;
+      acc[bi].L += p.L * wt;
+      acc[bi].a += p.a * wt;
+      acc[bi].b += p.b * wt;
+      acc[bi].w += wt;
+    }
+    for (let k = 0; k < K; k++) {
+      weight[k] = acc[k].w;
+      if (acc[k].w > 0) {
+        cent[k] = { L: acc[k].L / acc[k].w, a: acc[k].a / acc[k].w, b: acc[k].b / acc[k].w };
+      }
+    }
+  }
+
+  const out = cent
+    .map((c, k) => ({ L: c.L, C: Math.hypot(c.a, c.b), h: labHue(c), weight: weight[k] }))
+    .filter((c) => c.weight > 0)
+    .sort((a, b) => b.weight - a.weight);
+  // 太小的簇（占不到 6%）当成噪声，凑够 3 个为止
+  const total = out.reduce((n, c) => n + c.weight, 0);
+  const solid = out.filter((c) => c.weight / total >= 0.06);
+  const used = (solid.length ? solid : out).slice(0, 3);
+  while (used.length < 3 && out.length) used.push(out[used.length % out.length]);
+  return used;
+}
+
+function coverThumbUrl(src) {
+  if (/thumbnail=\d+y\d+/i.test(src)) return src.replace(/thumbnail=\d+y\d+/i, 'thumbnail=64y64');
+  return src + (src.indexOf('?') === -1 ? '?' : '&') + 'imageView=&thumbnail=64y64';
+}
+
+// 我们自己 new Image() 才能带 crossOrigin（页面里那张 img 画进 canvas 会被污染）
+async function extractPalette(src) {
+  const url = coverThumbUrl(src);
+  if (paletteCache.has(url)) return paletteCache.get(url);
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.decoding = 'async';
+  img.src = url;
+  if (img.decode) await img.decode();
+  else await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+
+  const n = 32;
+  let canvas;
+  let ctx;
+  if (typeof OffscreenCanvas === 'function') {
+    canvas = new OffscreenCanvas(n, n);
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  } else {
+    canvas = document.createElement('canvas');
+    canvas.width = n;
+    canvas.height = n;
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  }
+  ctx.drawImage(img, 0, 0, n, n);
+  const { data } = ctx.getImageData(0, 0, n, n);
+  const palette = quantizePalette(data);
+  if (!palette) return null;
+
+  if (paletteCache.size >= PALETTE_CACHE_MAX) {
+    paletteCache.delete(paletteCache.keys().next().value);
+  }
+  paletteCache.set(url, palette);
+  return palette;
+}
+
+function ensureMeshDom() {
+  if (document.getElementById(MESH_ID)) return;
+  const host = document.body || document.documentElement;
+  const wrap = document.createElement('div');
+  wrap.id = MESH_ID;
+  wrap.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 3; i++) wrap.appendChild(document.createElement('i'));
+  host.appendChild(wrap);
+}
+
+// 调色板 → 三个 CSS 变量（色块颜色）。亮度写死在中低区、彩度给个下限，
+// 这样哪怕封面本身很暗很灰，背景也有颜色；字仍然读得清。
+function applyMeshPalette(palette) {
+  const root = document.documentElement;
+  palette.forEach((c, i) => {
+    const L = clampNum(c.L * 0.72 + 0.18, 0.4, 0.58);
+    const C = clampNum(c.C * 1.25, 0.06, 0.15);
+    root.style.setProperty(
+      MESH_VARS[i],
+      `oklch(${L.toFixed(3)} ${C.toFixed(3)} ${c.h.toFixed(0)} / 0.55)`
+    );
+  });
+  root.style.setProperty(MESH_VARS[3], `oklch(0.085 0.012 ${palette[0].h.toFixed(0)})`);
+  const mesh = document.getElementById(MESH_ID);
+  if (mesh) mesh.classList.add('hush-mesh-on');
+}
+
+function clearMesh() {
+  MESH_VARS.forEach((v) => document.documentElement.style.removeProperty(v));
+  const mesh = document.getElementById(MESH_ID);
+  if (mesh) mesh.classList.remove('hush-mesh-on');
+}
+
+function paletteCoverSrc() {
+  const imgs = document.querySelectorAll(PALETTE_COVER_SELECTOR);
+  for (let i = 0; i < imgs.length; i++) {
+    const src = imgs[i].currentSrc || imgs[i].src;
+    if (src && src.indexOf('data:') !== 0 && src.indexOf('trackBlank') === -1) return src;
+  }
+  return '';
+}
+
+let paletteRun = 0;
+async function updatePalette() {
+  const src = paletteCoverSrc();
+  if (!src) {
+    paletteUrl = '';
+    clearMesh();
+    return;
+  }
+  const url = coverThumbUrl(src);
+  if (url === paletteUrl) return;
+  paletteUrl = url;
+  const run = ++paletteRun;
+  try {
+    const palette = await extractPalette(src);
+    // 中途又换歌了：这次结果丢掉，避免背景“闪回”上一首
+    if (run !== paletteRun) return;
+    if (palette) applyMeshPalette(palette);
+    else clearMesh();
+  } catch (e) {
+    if (run === paletteRun) clearMesh();
+  }
+}
+
+// 封面是 <img src> 变化（不是 childList），单独盯这几个 img 的 src
+function ensurePaletteWatcher() {
+  ensureMeshDom();
+  const imgs = Array.prototype.slice.call(document.querySelectorAll(PALETTE_COVER_SELECTOR));
+  const same =
+    paletteObserver && imgs.length === paletteTargets.length &&
+    imgs.every((el, i) => el === paletteTargets[i]);
+  if (same) return;
+  if (paletteObserver) paletteObserver.disconnect();
+  paletteTargets = imgs;
+  if (!imgs.length) return;
+  paletteObserver = new MutationObserver(() => {
+    if (paletteTimer) return;
+    paletteTimer = window.setTimeout(() => {
+      paletteTimer = 0;
+      updatePalette();
+    }, 150);
+  });
+  imgs.forEach((img) => paletteObserver.observe(img, { attributes: true, attributeFilter: ['src'] }));
+}
+
+function stopPalette() {
+  if (paletteObserver) {
+    paletteObserver.disconnect();
+    paletteObserver = null;
+  }
+  paletteTargets = [];
+  paletteUrl = '';
+  paletteRun++;
+  if (paletteTimer) {
+    clearTimeout(paletteTimer);
+    paletteTimer = 0;
+  }
+  clearMesh();
+  const mesh = document.getElementById(MESH_ID);
+  if (mesh) mesh.remove();
 }
 
 function setAlbumBgActive(active) {
@@ -1226,7 +1524,7 @@ function setAlbumBgActive(active) {
   } else {
     hideHoverChrome();
   }
-  // 普通页也保留封面背景，退出全屏时不要清掉
+  // 全屏背景图只在全屏时挂着；退出全屏由 clearAlbumBg 收掉（普通页用主色 wash）
   updateAlbumBg();
 }
 
@@ -1494,6 +1792,7 @@ function disable() {
   stopVinylBarWatcher();
   stopKeyboard();
   clearAlbumBg();
+  stopPalette();
   lsSet(MIRROR_KEY, '0');
 }
 

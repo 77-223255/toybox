@@ -253,20 +253,38 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 用户要的是 Apple Music 那种「背景是封面、chrome 平时躲起来」的观感。四块：
 
-**整页背景 = 当前封面的放大模糊层**
-- JS：`updateAlbumBg()`（名字是老名字，现在与全屏无关）始终维护
-  `<html>` 上的 `--hush-album-cover`，由 `renameItems` 在 DOM 变动后触发。
-  取图顺序见 `currentTrackCover()`：① 可见的全屏封面（原图）② 底栏小封面
-  `[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img`（40×40 缩略图，用
-  `upscaleCoverUrl()` 把 `thumbnail=40y40` 改成 `1080y1080` 让 CDN 给大图）
-  ③ 隐藏的全屏封面里的真图。`data:` / `trackBlank` 是占位图，必须过滤
-  （`isPlaceholderCover()`）。
-- CSS：`html { background: #000 }` + `html body { background: transparent }`，
-  封面画在 `html body::before`（`position:fixed; inset:-10%; z-index:-1`，
-  `filter: blur(45px) saturate(1.6) brightness(1.06)` + 0.36→0.54 的暗色渐变蒙版
-  —— 用户嫌早先的 0.55/0.72 太灰蒙蒙，别再调回去）。
-  `z-index:-1` 让它位于 html 底色之上、所有内容之下；**不要**把这个层写在 `body`
-  自己的 background 上（那样没法 blur），也不要给 `body` 设不透明底色。
+**普通页整页背景 = Apple Music 式「流动 mesh」**（v6.4.0 起，用户点名要 C 方案）
+- 取色（`updatePalette()` → `extractPalette()` → `quantizePalette()`）：
+  1. 封面 URL 取自 `PALETTE_COVER_SELECTOR`（底栏 40×40 缩略图最稳；全屏时退到全屏封面），
+     `coverThumbUrl()` 把 `thumbnail=` 改成 `64y64`（几 KB，不要下原图；**1080 那套已删，别加回来**）；
+  2. `new Image()` + `crossOrigin='anonymous'` + `await img.decode()`——必须自己 new，
+     页面里那张 img 是跨域无 CORS 的，画进 canvas 会被 **tainted**；
+     网易云 CDN 有 `access-control-allow-origin: *`，所以能读像素；
+  3. `drawImage` 到 **32×32**（浏览器帮我们降采样）→ `getImageData`（1024 px）；
+  4. `quantizePalette()`：OKLab 里做 **k=3 加权 k-means**（8 轮）。
+     权重 `0.25 + min(C, .3) * 4`（越鲜艳越算数，避免被大面积灰底 / 白底带跑），
+     丢掉 L<0.12 / L>0.94 的像素（封面黑边、白底、大字）；
+     初始化是确定性的：最鲜艳 → 离它最远 → 离两者都最远（**不要用随机数**，否则同一首歌会跳色）；
+     按簇权重排序，<6% 的当噪声，凑够 3 个。
+  5. 结果按 URL 缓存（`Map`，最多 64 条）。实测：decode 2.6ms + 读像素 0.3ms +
+     k-means 1.1ms ≈ 每首新歌 4ms，命中缓存 0。
+- 上色：每簇 → `oklch(L 0.40–0.58, C 0.06–0.15, h / 0.55)`，底色
+  `oklch(0.085 0.012 h)`（`applyMeshPalette()` 写进 `--hush-mesh-1..3/base`）。
+  亮度写死在中低区是关键：封面再亮再暗，白字对比度和整体调性都稳定。
+- 画法：`ensureMeshDom()` 往 `body` 里塞一个 `#hush-mesh`（`position:fixed;
+  inset:0; z-index:-1; overflow:hidden`）+ 3 个 `<i>` 色块，
+  每个是 `radial-gradient(closest-side, color, transparent 72%)`——
+  **靠渐变做柔边，不要加 `filter: blur()`**（全屏 blur 是这一版刻意删掉的成本）；
+  色块用 `transform` 做 64s/79s/71s 的缓慢漂移（合成层动画，不重绘渐变），
+  `prefers-reduced-motion` 时关掉动画。
+- `html { background:#08080a }` + `html body { background: transparent }`；
+  `html:not(.hush-vinyl-active) body [class*="StyledBackground"], ... [class*="CoverBackgroundContainer"]`
+  设成透明，露出 mesh。
+- 全屏页**不用** mesh：仍用「当前封面放大模糊」（`--hush-album-cover`，`CoverBackgroundContainer::before`），
+  图来自全屏封面里站点已加载的那张原图（`updateAlbumBg()` 只在 `albumBgActive` 时写，不额外下载）。
+- **不要**回去用站点给的主色（`#VINYL_COVER_ELEMENT_ID` 的内联 `linear-gradient` 第一档）：
+  那是个近似平均色，橙封面给 `rgb(173,72,0)`、蓝灰封面给 `rgb(78,98,110)`，出来发闷发灰，
+  用户明确否掉了。
 - 侧边栏 `#contentContainer` 是半透明近黑（`SIDEBAR_TRANSLUCENT`）+ `backdrop-filter`，
   让背景透出来；`[class*="LeftScrollContainer"]` 设成透明，免得两层叠加。
 
