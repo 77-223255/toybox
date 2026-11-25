@@ -49,6 +49,8 @@ src/icons/*              图标（16/48/128 + svg）
 ~/.local/share/hush/     扩展签名私钥 hush.pem —— 决定扩展 ID，千万别丢；
                          不入库（公开仓库），用 HUSH_KEY 可改路径
 hush.crx / hush.zip      本地打包产物（**不入库**，见 .gitignore）
+src/vendor/amlbg.js      整页背景引擎（amlbg 的 esbuild IIFE 构建产物，AGPL-3.0，勿手改）
+src/vendor/amlbg.LICENSE 上游许可证全文（AGPL-3.0，必须随 vendor 文件一起分发）
 tools/diagnose.js        网易云失灵诊断脚本（在 Console 粘贴运行）
 tools/diagnose-netease.js 网易云完整诊断（可对比插件开 / 关两种 DOM，输出自动复制）
 tools/audit-selectors.js 网易云选择器命中率审计（四种页面各跑一次）
@@ -253,40 +255,36 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 用户要的是 Apple Music 那种「背景是封面、chrome 平时躲起来」的观感。四块：
 
-**普通页整页背景 = Apple Music 式「流动 mesh」**（v6.4.0 起，用户点名要 C 方案）
-- 取色（`updatePalette()` → `extractPalette()` → `quantizePalette()`）：
-  1. 封面 URL 取自 `PALETTE_COVER_SELECTOR`（底栏 40×40 缩略图最稳；全屏时退到全屏封面），
-     `coverThumbUrl()` 把 `thumbnail=` 改成 `64y64`（几 KB，不要下原图；**1080 那套已删，别加回来**）；
-  2. `new Image()` + `crossOrigin='anonymous'` + `await img.decode()`——必须自己 new，
-     页面里那张 img 是跨域无 CORS 的，画进 canvas 会被 **tainted**；
-     网易云 CDN 有 `access-control-allow-origin: *`，所以能读像素；
-  3. `drawImage` 到 **32×32**（浏览器帮我们降采样）→ `getImageData`（1024 px）；
-  4. `quantizePalette()`：OKLab 里做 **k=3 加权 k-means**（8 轮）。
-     权重 `0.25 + min(C, .3) * 4`（越鲜艳越算数，避免被大面积灰底 / 白底带跑），
-     丢掉 L<0.12 / L>0.94 的像素（封面黑边、白底、大字）；
-     初始化是确定性的：最鲜艳 → 离它最远 → 离两者都最远（**不要用随机数**，否则同一首歌会跳色）；
-     按簇权重排序，<6% 的当噪声，凑够 3 个。
-  5. 结果按 URL 缓存（`Map`，最多 64 条）。实测：decode 2.6ms + 读像素 0.3ms +
-     k-means 1.1ms ≈ 每首新歌 4ms，命中缓存 0。
-- 上色：每簇 → `oklch(L 0.40–0.58, C 0.06–0.15, h / 0.55)`，底色
-  `oklch(0.085 0.012 h)`（`applyMeshPalette()` 写进 `--hush-mesh-1..3/base`）。
-  亮度写死在中低区是关键：封面再亮再暗，白字对比度和整体调性都稳定。
-- 画法：`ensureMeshDom()` 往 `body` 里塞一个 `#hush-mesh`（`position:fixed;
-  inset:0; z-index:-1; overflow:hidden`）+ 3 个 `<i>` 色块，
-  每个是 `radial-gradient(closest-side, color, transparent 72%)`——
-  **靠渐变做柔边，不要加 `filter: blur()`**（全屏 blur 是这一版刻意删掉的成本）；
-  色块用 `transform` 做 64s/79s/71s 的缓慢漂移（合成层动画，不重绘渐变），
-  `prefers-reduced-motion` 时关掉动画。
-- `html { background:#08080a }` + `html body { background: transparent }`；
-  `html:not(.hush-vinyl-active) body [class*="StyledBackground"], ... [class*="CoverBackgroundContainer"]`
-  设成透明，露出 mesh。
-- 全屏页**不用** mesh：仍用「当前封面放大模糊」（`--hush-album-cover`，`CoverBackgroundContainer::before`），
-  图来自全屏封面里站点已加载的那张原图（`updateAlbumBg()` 只在 `albumBgActive` 时写，不额外下载）。
-- **不要**回去用站点给的主色（`#VINYL_COVER_ELEMENT_ID` 的内联 `linear-gradient` 第一档）：
-  那是个近似平均色，橙封面给 `rgb(173,72,0)`、蓝灰封面给 `rgb(78,98,110)`，出来发闷发灰，
-  用户明确否掉了。
-- 侧边栏 `#contentContainer` 是半透明近黑（`SIDEBAR_TRANSLUCENT`）+ `backdrop-filter`，
-  让背景透出来；`[class*="LeftScrollContainer"]` 设成透明，免得两层叠加。
+**普通页整页背景 = amlbg 的 Apple Music 动画背景（v6.5.0 起）**
+- 用户明确要求「不要自己造」，所以直接 vendor 了
+  [amlbg](https://github.com/nurislamaibekuly/amlbg)（AGPL-3.0）：
+  `src/vendor/amlbg.js` 是用 esbuild 打好的**单文件 IIFE**（全局名 `AMLbg`，
+  content script 不能用 ES module），`src/vendor/amlbg.LICENSE` 是它的许可证全文。
+  **不要手改这个文件**；要改就去改上游源码，再按文件头注释里的 esbuild 命令重新构建。
+  因为 AGPL，这个 vendor 文件（以及它的衍生修改）是 AGPL-3.0，仓库其余部分仍是 MIT。
+- 它为什么值得 vendor：Apple web 版（反编译结论，见
+  [aadishv 的文章](https://www.aadishv.dev/music)）根本不是「提几个主色画渐变」，
+  而是把封面复制成 4 层（125% / 80% / 50% / 25% 视口宽）、各自旋转/公转，
+  再叠 twist 扭曲 + 高斯 bloom + 饱和度 ×2.75，**15fps、low-power** 在 GPU 上跑。
+  amlbg 就是这个效果 + pinch mesh + color grade + crossfade + ordered dither 的 WebGL2 复刻。
+- 我们只负责接线（`startBackdrop()` / `updateBackdropCover()` / `stopBackdrop()`）：
+  1. `ensureBackdropHost()` 建 `<div id="hush-backdrop">` + 一个 canvas（`fixed; inset:0; z-index:-1`）；
+  2. 换歌 → `setCover(img)`：封面取 `BACKDROP_COVER_SELECTOR`（底栏 40×40 缩略图最稳），
+     `coverThumbUrl()` 换成 **512y512**（几十 KB）后由**我们自己 `new Image()` + `crossOrigin`**
+     加载 —— amlbg 内部会 canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
+     加载带 8s 超时，失败不记住 URL（下次还能重试）；
+  3. 参数：`renderScale 0.5`、`framesPerSecond 15`、`blackScrim 0.78`
+     （amlbg 默认 0.5 是给全屏大字排版的；我们满屏列表，实测 0.9 太暗、0.55 太亮）、
+     `saturationScale 1.15`、`brightness 0.98`；
+  4. 全屏（`hush-vinyl-active`）时 `pause()`（全屏页有不透明背景，白跑 GPU 没意义），
+     退出再 `play()`；关掉开关时 `destroy()` 并移除 host。
+- 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
+  这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
+  真正的成本不在 shader，而在「别把整页做成半透明再让它每帧重合成」——
+  所以卡片/侧栏保持不透明，canvas 单独一层。
+- **不要再**回去用下面这些已被否决的方案：站点自带主色
+  （`#VINYL_COVER_ELEMENT_ID` 的内联渐变，本质是近似平均色，发闷发灰）、
+  封面全屏 `filter: blur()`、自己 k-means 提 3 色再打 3 个径向渐变（"黑底射灯"，不像 Apple）。
 
 **侧边栏 = 悬浮抽屉**（`hush-sidebar-show`）
 - 站点布局：`#contentContainer`（202px，绝对定位）套在一个

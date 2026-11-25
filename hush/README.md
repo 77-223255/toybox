@@ -13,9 +13,10 @@ popup 里用**颜色**区分各自的独立开关（红 / 橙，两个）。
   - **Apple Music 深色主题**：纯黑底 `#000`、近黑卡片 `#1c1c1e` / `#2c2c2e`，
     强调色 Apple Music 红 `#fa2d48`；搜索框、进度/音量条、控制图标一并换色；
     全屏页会覆盖站点在容器上重定义的整套 token；
-  - **整页背景 = Apple Music 式「流动色块」**：从当前封面缩略图里自己提 3 个主色
-    （OKLab 加权 k-means，32×32 像素，每首新歌 ~4ms、带缓存），画成 3 个缓慢漂移的
-    径向渐变色块；纯 CSS 合成层动画，没有全屏 blur、不下载封面大图；
+  - **整页背景 = Apple Music 那片流动的渐变**：直接内置
+    [amlbg](https://github.com/nurislamaibekuly/amlbg)（反编译 Apple Music web 版
+    复刻出来的 WebGL2 实现：封面多层旋转 + twist 扭曲 + 高斯 bloom + 过饱和），
+    半分辨率、15fps、跟着封面换色；动效在 GPU 合成层上，实测 ~1–3ms/帧；
   - 全站改用浏览器默认字体（`sans-serif`），不用站点字体栈和 dolphin 数字字体；
   - 侧栏三个栏目改名 **FOLLOWING / FAVORITES / COLLECTION**（大写、去图标）；
     分组标题「创建的歌单」改为 **PLAYLISTS**（保留数量）；
@@ -94,3 +95,6 @@ rm -f hush.zip && (cd src && zip -qr ../hush.zip .)
 `HUSH_KEY=/path/to/hush.pem` 指定。`pack.sh` 会按这个顺序查找。
 
 MIT —— 见仓库根目录 [`LICENSE`](../LICENSE)。
+
+例外：`hush/src/vendor/` 里内置的 [amlbg](https://github.com/nurislamaibekuly/amlbg)
+是 **AGPL-3.0-only**（许可证全文见 `src/vendor/amlbg.LICENSE`），它只影响那一份 vendor 文件。
