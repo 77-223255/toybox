@@ -139,8 +139,8 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - 专辑 / 歌单详情页的背景是 **JS 内联**写上去的
   `linear-gradient(180deg, 封面主色… )`（组件名 `CoverBackgroundContainer` /
   `StyledBackground`，哈希会变所以用 `[class*="…"]`），token 无法覆盖。
-  现在这两种容器在**非全屏**下都设成 `background: transparent`，让位给整页封面模糊层
-  （见下面「整页背景 / 自动隐藏的 chrome」），全屏时才用不透明的 `BG_BASE`；
+  现在这两种容器**普通页和全屏都**设成 `background: transparent`，让位给底层的 amlbg
+  canvas（见下面「整页背景 / 自动隐藏的 chrome」）；
 - 运行时点按钮切换：注入/移除那个深灰 `<style>`，立即生效、无需刷新；
 - 关闭时：移除深灰 `<style>` 与字体/按钮样式，并把 80 个浅色 token 作为**行内**样式写回
   （顶掉站点挂载时写的深色行内值），`currentTheme` 置回 `light`；
@@ -213,15 +213,18 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   任一可见即算全屏（`setAlbumBgActive`）。
 - `.cover-area` 用 `position:fixed + 100vw/100vh`（祖先带 transform，`inset:0` 会算偏）；
   `VinylCoverContainer` 固定 `min(56vh,56vw)` + `translateY(-6vh)`。
-- **背景 = 当前封面放大模糊**（Apple Music 式）：`CoverBackgroundContainer` 是整页**祖先**
-  （封面在它里面），**blur 不能加它身上**（会把封面一起糊）；改为：容器 `background:#000`
-  + `isolation:isolate`，模糊放 `::before`（`filter:blur(60px) saturate(1.5)`，
-  `z-index:-1` → 位于容器底与内容之间），`::after` 只留淡暗角。
-  这几条全部用 `html.hush-vinyl-active` 限定：非全屏时这个容器只是普通页面背景，
-  要透明（`StyledBackground` 同理）。
-- 封面 URL 由 JS 写进 `--hush-album-cover`；**用 `IntersectionObserver` 判断全屏可见性**
-  （播放器在普通页常驻但 `0×0`），换歌时由 `renameItems` 更新。**背景是静态的**（不做
-  动画，省电）。普通页也要这张图，所以 `updateAlbumBg()` 不再看是否全屏，见下一节。
+- **背景 = 和普通页同一套 amlbg mesh**（v6.6.0 起，用户要求的）：把
+  `CoverBackgroundContainer` / `StyledBackground` 设成透明，露出底层那个 `z-index:-1` 的
+  canvas；再把压在它后面的普通页内容藏起来
+  （`html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"]{visibility:hidden}`——
+  站点自己靠 `body.vinyl-mode` 做这件事，但那个类会被 hover 掉，所以按我们自己的类）。
+  封面 / 底栏 / 进度条都还留着，不透明层只剩它们自己。
+  **不要**再用旧的「封面放大 + `filter:blur(60px)`」方案（已删：`--hush-album-cover`、
+  `updateAlbumBg()`、`clearAlbumBg()` 都不在了）。
+- 全屏时没有密集的卡片帮忙压暗，所以同一个 mesh 会再压深一点
+  （`applyBackdropTuning()`：`blackScrim + 0.1`），观感更接近 Apple 的 Now Playing。
+- **用 `IntersectionObserver` 判断全屏可见性**（播放器在普通页常驻但 `0×0`），
+  任一封面可见即 `setAlbumBgActive(true)` → 切 `<html>.hush-vinyl-active` + `applyBackdropTuning()`。
 
 **全屏底栏自动隐藏**（`startVinylBarWatcher` + `SIDEBAR_CSS` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，
@@ -255,7 +258,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 用户要的是 Apple Music 那种「背景是封面、chrome 平时躲起来」的观感。四块：
 
-**普通页整页背景 = amlbg 的 Apple Music 动画背景（v6.5.0 起）**
+**整页背景（普通页 + 全屏）= amlbg 的 Apple Music 动画背景（v6.5.0 起）**
 - 用户明确要求「不要自己造」，所以直接 vendor 了
   [amlbg](https://github.com/nurislamaibekuly/amlbg)（AGPL-3.0）：
   `src/vendor/amlbg.js` 是用 esbuild 打好的**单文件 IIFE**（全局名 `AMLbg`，
@@ -273,13 +276,16 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
      `coverThumbUrl()` 换成 **512y512**（几十 KB）后由**我们自己 `new Image()` + `crossOrigin`**
      加载 —— amlbg 内部会 canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
      加载带 8s 超时，失败不记住 URL（下次还能重试）；
-  3. 参数：`renderScale 0.5`、`framesPerSecond 15`、`blackScrim 0.78`
-     （amlbg 默认 0.5 是给全屏大字排版的；我们满屏列表，实测 0.9 太暗、0.55 太亮）、
-     `saturationScale 1.15`、`brightness 0.98`；
-  4. 全屏（`hush-vinyl-active`）时 `pause()`（全屏页有不透明背景，白跑 GPU 没意义），
-     退出再 `play()`；关掉开关时 `destroy()` 并移除 host。
+  3. 参数（v6.6.0：用户插电 + wifi，改成质量优先）：`renderScale 1`（不降采样）、
+     `framesPerSecond 30`、`saturationScale 1.35`、`brightness 1.05`、
+     `blackScrim` **按封面亮度自适应**（`artworkLuminance(img)` 读 16×16 的平均亮度 →
+     `clamp(0.34 + lum*0.46, 0.34, 0.74)`；亮封面压得狠、暗封面压得轻，换歌时白字对比度恒定，
+     不会一会儿刺眼一会儿发灰），全屏再 `+0.1`（`applyBackdropTuning()`）；
+  4. 全屏时**不暂停**（背景就是 mesh，暂停会变黑）；只在关掉开关时 `destroy()` 并移除 host。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
   这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
+  6.6.0 起跑全分辨率（`renderScale 1`）+ 30fps，1440p 全屏 ≈2ms/帧 → 约 6% GPU，
+  用户是插电台式机场景，这个开销可以接受（画质优先）。
   真正的成本不在 shader，而在「别把整页做成半透明再让它每帧重合成」——
   所以卡片/侧栏保持不透明，canvas 单独一层。
 - **不要再**回去用下面这些已被否决的方案：站点自带主色

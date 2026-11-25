@@ -449,40 +449,20 @@ const SIDEBAR_CSS = `
     display: none !important;
   }
 
-  /* ── 全屏背景：Apple Music 式「模糊封面」 ──
-     CoverBackgroundContainer 是整个全屏页的**祖先**（封面等内容都在它里面），
-     所以 blur 绝不能加在它身上（会把封面一起糊掉）。
-     做法：容器本身不透明黑底（盖住普通页）；模糊只加在 ::before 伪元素上，
-     伪元素 z-index:-1 → 位于「容器背景之上、内容之下」，封面保持清晰。
-     封面 URL 由 JS 写进 --hush-album-cover。
-     全部用 html.hush-vinyl-active 限定：普通页里这个容器只是页面背景，
-     透明后由 body::before 的整页封面模糊层接管（见上面「普通页面」那段）。 */
-  [class*="CoverBackgroundContainer"] {
-    isolation: isolate;
+  /* ── 全屏背景：直接用同一套 amlbg mesh ──
+     老做法是「在 CoverBackgroundContainer 上糊一张当前封面」，现在不需要了：
+     把全屏页的背景容器设成透明，露出底层的 amlbg canvas（同一首歌的同一片 mesh），
+     再把压在它后面的普通页内容藏起来（站点自己靠 body.vinyl-mode 做这件事，
+     但那个类会被 hover 掉，所以按我们自己的 .hush-vinyl-active 来）。
+     封面、底栏、进度条都还在，不透明层只剩它们自己。 */
+  html.hush-vinyl-active [class*="CoverBackgroundContainer"],
+  html.hush-vinyl-active [class*="StyledBackground"] {
+    background: transparent !important;
+    background-image: none !important;
   }
-  html.hush-vinyl-active [class*="CoverBackgroundContainer"] {
-    background: ${BG_BASE} !important;
+  html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] {
+    visibility: hidden !important;
   }
-  html.hush-vinyl-active [class*="CoverBackgroundContainer"]::before {
-    content: "";
-    position: absolute;
-    inset: -12%;
-    z-index: -1;
-    background-image: var(--hush-album-cover, none);
-    background-size: cover;
-    background-position: center;
-    filter: blur(60px) saturate(1.5);
-    pointer-events: none;
-  }
-  html.hush-vinyl-active [class*="CoverBackgroundContainer"]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: radial-gradient(120% 120% at 50% 0%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.2) 100%);
-    pointer-events: none;
-  }
-
   /* ── 全屏底栏：平时只留进度条并落到底部，鼠标靠近底部时控制键滑出 ──
      html 上的 .hush-vinyl-active 由 JS（setAlbumBgActive，封面可见=全屏）维护，
      比站点随时会摘掉的 body.vinyl-mode 稳（鼠标移到左上角退出按钮时站点会摘掉
@@ -883,7 +863,8 @@ function applyLightTheme() {
 // 全屏播放页（VinylPageContainer）会用专辑主色在**容器上**重定义整套 color* token，
 // 这层在容器上、:root 的主题盖不过它，于是把我们的主题 token 再写一遍到容器上
 // （!important），保证全屏页的按钮/文字也是我们的配色；
-// 专辑背景（CoverBackgroundContainer 的内联 linear-gradient）不受影响，仍然随专辑变。
+// 专辑背景（CoverBackgroundContainer 的内联 linear-gradient）已经被设成透明，
+// 露出来的是 amlbg mesh，所以这里只关心 token。
 function albumTokenResetCss() {
   const decls = Object.keys(THEME_TOKENS)
     .map((name) => `--${name}:${THEME_TOKENS[name]} !important;`)
@@ -1143,61 +1124,7 @@ function renameItems() {
   });
   ensureVinylObserver();
   ensureBackdropWatcher();
-  updateAlbumBg();
   updateBackdropCover();
-}
-
-// ─────────────────────────────────────────────────────────────
-// 整页背景：当前封面的模糊放大层（全屏页和普通页共用同一张）
-// 把当前封面的 URL 写进 --hush-album-cover：普通页用它画 body::before 的整页底，
-// 全屏页用它画 CoverBackgroundContainer 的模糊背景。
-// ─────────────────────────────────────────────────────────────
-const ALBUM_BG_VAR = '--hush-album-cover';
-let albumBgUrl = '';
-let albumBgActive = false;
-let vinylObserver = null;
-let vinylTargets = [];
-const vinylVisible = new WeakMap();
-// 音乐封面 VinylCoverContainer / 播客（声音）封面 VoiceCoverContainer
-const COVER_SELECTOR = '[class*="VinylCoverContainer"], [class*="VoiceCoverContainer"]';
-
-function clearAlbumBg() {
-  if (!albumBgUrl) return;
-  albumBgUrl = '';
-  document.documentElement.style.removeProperty(ALBUM_BG_VAR);
-}
-
-// 占位图（data: 内联图 / 站点 blank 占位）不能当背景
-function isPlaceholderCover(src) {
-  return !src || src.indexOf('data:') === 0 || src.indexOf('trackBlank') !== -1;
-}
-
-// 按封面类型分别取图：逗号选择器列表是按“文档顺序”取第一个匹配，
-// 音乐封面里黑胶盘图的 <img> 会排在专辑封面 <img> 前面，不能用列表 / 裸 img 兜底。
-function coverImgSrc(cover) {
-  const isVoice = cover.matches('[class*="VoiceCoverContainer"]');
-  const img = isVoice
-    ? (cover.querySelector('.cover img') || cover.querySelector('img'))
-    : cover.querySelector('[class*="CenterImg"][class*="Cover"] img');
-  return (img && (img.currentSrc || img.src)) || '';
-}
-
-// 全屏页的背景图（普通页不用图，改用站点主色 wash）：
-// 只取「可见的全屏封面」里站点自己已经加载的那张原图，所以不产生额外请求。
-// 换歌时由 renameItems 再触发一次更新。
-function updateAlbumBg() {
-  const cover = albumBgActive
-    ? coverEls().find((el) => el.getBoundingClientRect().width > 0)
-    : null;
-  const src = cover ? coverImgSrc(cover) : '';
-  if (!cover || isPlaceholderCover(src)) {
-    clearAlbumBg();
-    return;
-  }
-  if (src !== albumBgUrl) {
-    albumBgUrl = src;
-    document.documentElement.style.setProperty(ALBUM_BG_VAR, `url("${src}")`);
-  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1223,6 +1150,7 @@ const BACKDROP_COVER_SELECTOR =
 const BACKDROP_COVER_SIZE = 512;
 let backdrop = null;
 let backdropCoverUrl = '';
+let backdropScrim = 0.56;
 let backdropObserver = null;
 let backdropTargets = [];
 let backdropTimer = 0;
@@ -1256,6 +1184,35 @@ function backdropCoverSrc() {
   return '';
 }
 
+// 封面平均亮度（16×16 就够）：亮封面压得更狠、暗封面压得轻，
+// 这样换歌时白字的对比度基本恒定，不会一会儿刺眼一会儿看不清。
+// 读不了像素（理论上不会）就当中等亮度。
+function artworkLuminance(img) {
+  try {
+    const n = 16;
+    const canvas = document.createElement('canvas');
+    canvas.width = n;
+    canvas.height = n;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, n, n);
+    const data = ctx.getImageData(0, 0, n, n).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      count++;
+    }
+    return count ? sum / count : 0.5;
+  } catch (e) {
+    return 0.5;
+  }
+}
+
+function clampNum(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
 // 自己的 Image + crossOrigin（amlbg 会读像素，必须是 CORS-clean 的图）；
 // 带超时，避免偶发情况下 decode 永远不回来把整条流程卡住。
 function loadCoverImage(src) {
@@ -1286,7 +1243,9 @@ async function updateBackdropCover() {
     // 中途又换歌了：丢掉这次结果，避免背景闪回上一首
     if (run !== backdropRun || !backdrop) return;
     backdropCoverUrl = url;
+    backdropScrim = clampNum(0.34 + artworkLuminance(img) * 0.46, 0.34, 0.74);
     backdrop.setCover(img);
+    applyBackdropTuning();
   } catch (e) {
     // 加载失败不记住 URL，下次（换歌 / kick）还能重试
   }
@@ -1300,6 +1259,17 @@ function amlbgCtor() {
   return typeof ctor === 'function' ? ctor : null;
 }
 
+// 全屏时没有密集的卡片帮忙压暗，再压深一点，观感更像 Apple 的 Now Playing
+function applyBackdropTuning() {
+  if (!backdrop) return;
+  const vinyl = document.documentElement.classList.contains('hush-vinyl-active');
+  backdrop.setParameters({
+    blackScrim: clampNum(backdropScrim + (vinyl ? 0.1 : 0), 0, 0.9),
+    saturationScale: 1.35,
+    brightness: 1.05,
+  });
+}
+
 function startBackdrop() {
   if (backdrop) return;
   const Ctor = amlbgCtor();
@@ -1310,14 +1280,16 @@ function startBackdrop() {
     backdrop = new Ctor(canvas, {
       autoStart: false,
       parameters: {
-        renderScale: 0.5, // 内部半分辨率：反正整屏都是模糊的
-        framesPerSecond: 15, // Apple 自己的 web 版就是 15fps
+        // 用户是插电 + wifi，不看电量和流量，所以这里按"质量优先"给：
+        // 全分辨率渲染、30fps；实测 1592×909 下 ≈1.2ms/帧（Iris Xe）
+        renderScale: 1,
+        framesPerSecond: 30,
         motion: 'auto',
-        // 压暗 + 微提饱和：amlbg 默认 0.5 是给"全屏播放器"那种大字排版用的，
-        // 我们满屏是列表，0.78 才能保证白字对比度（实测 0.9 太暗、0.55 太亮）
-        blackScrim: 0.78,
-        saturationScale: 1.15,
-        brightness: 0.98,
+        // 颜色：amlbg 默认 0.5 偏亮、0.78 偏灰暗；压暗量按封面亮度自适应
+        // （artworkLuminance → backdropScrim），这里只是封面还没到之前的初值
+        blackScrim: backdropScrim,
+        saturationScale: 1.35,
+        brightness: 1.05,
         colorGrade: true,
       },
     });
@@ -1396,6 +1368,15 @@ function kickBackdrop() {
   backdropKickTimer = window.setTimeout(tick, 900);
 }
 
+// 全屏判定（封面可见 = 全屏）。全屏页现在也用同一套 amlbg mesh 当背景，
+// 所以这里只维护 <html> 的类 + 底栏度量，不再管背景图。
+let albumBgActive = false;
+let vinylObserver = null;
+let vinylTargets = [];
+const vinylVisible = new WeakMap();
+// 音乐封面 VinylCoverContainer / 播客（声音）封面 VoiceCoverContainer
+const COVER_SELECTOR = '[class*="VinylCoverContainer"], [class*="VoiceCoverContainer"]';
+
 function setAlbumBgActive(active) {
   if (active === albumBgActive) return;
   albumBgActive = active;
@@ -1403,13 +1384,10 @@ function setAlbumBgActive(active) {
   document.documentElement.classList.toggle('hush-vinyl-active', active);
   if (active) {
     updateVinylBarMetrics();
-    if (backdrop) backdrop.pause();
   } else {
     hideHoverChrome();
-    if (backdrop) backdrop.play();
   }
-  // 全屏背景图只在全屏时挂着；退出全屏由 clearAlbumBg 收掉（普通页用主色 wash）
-  updateAlbumBg();
+  applyBackdropTuning();
 }
 
 // 用 IntersectionObserver 判断全屏封面是否可见：全屏播放器在普通页常驻但 0×0，
@@ -1677,7 +1655,6 @@ function disable() {
   stopRename();
   stopVinylBarWatcher();
   stopKeyboard();
-  clearAlbumBg();
   stopBackdrop();
   lsSet(MIRROR_KEY, '0');
 }
