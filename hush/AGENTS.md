@@ -7,7 +7,7 @@
 
 1. **网易云音乐** Linux WebPlayer（`https://music.163.com/st/webplayer`）：
    隐藏部分 UI + **Apple Music 深色主题** + 全屏播放页精简 + **方向键控制播放**，
-   逻辑全在 `src/netease.js`。
+   逻辑全在 `src/netease/`（按职责拆成 theme / ui / backdrop / player / boot）。
 2. **Hacker News**（`news.ycombinator.com`）：深色主题 + 整体调大字号（含评论），
    保留品牌橙，逻辑全在 `src/hn.js`。
 
@@ -21,7 +21,7 @@ popup 蓝色磁贴与 `x-hider-enabled` key 都已删；不要再加回来，也
 
 曾经有过一版**无损音质**（`src/quality.js`：主世界劫持播放地址响应，改成
 `level=lossless&encodeType=flac`）。用户明确**不要**了 —— 整个 `src/quality.js`、
-manifest 里的 `world: MAIN` 条目、`netease.js` 里的 `postMessage` 联动都已删（v6.2.1）；
+manifest 里的 `world: MAIN` 条目、原来 `postMessage` 的联动都已删（v6.2.1）；
 不要再加回来，也不要恢复任何拦截播放地址 / 改音质档位的逻辑。
 
 网易云网站是 React SPA，登录后才有完整侧边栏；
@@ -37,12 +37,18 @@ manifest 里的 `world: MAIN` 条目、`netease.js` 里的 `postMessage` 联动�
 
 ```
 src/                     扩展源码（chromium 打包目录）
-src/netease.js           网易云：隐藏 / 换肤 / 全屏精简 / 方向键控制（网易云逻辑全在此）
+src/netease/theme.js     网易云：色板 / design tokens / 皮肤样式表（SKIN_CSS）/ 深浅切换
+src/netease/ui.js        网易云：中文 UI → 英文、隐藏 tab 与徽标（纯 DOM 改写，幂等）
+src/netease/backdrop.js  网易云：amlbg 背景接线（封面 → 动画 mesh）
+src/netease/player.js    网易云：全屏判定 / 热区显隐 / Esc 退出 / 方向键控制
+src/netease/boot.js      网易云：入口，开关、生命周期、SPA 变更调度（syncUi）
 src/hn.js                Hacker News：注入深色主题 + 调大字号（保留品牌橙）
 src/popup.html / popup.js  弹窗：上下两个无文字 ON/OFF 磁贴，撑满 popup、中间 1px 细线分割
                          （红=网易云，橙=HN）；加站点就往 body 里追加一个 .tile
-src/manifest.json        MV3（version 6.2.1）；两个 content_scripts：
-                         music.163.com → netease.js，news.ycombinator.com → hn.js；
+src/manifest.json        MV3（version 6.6.2）；两个 content_scripts：
+                         music.163.com → vendor/amlbg.js + netease/{theme,ui,backdrop,player,boot}.js
+                         （同一个 isolated world，按顺序加载、共享全局作用域），
+                         news.ycombinator.com → hn.js；
                          无 web_accessible_resources（v5.0.0 已随 Systems Approach 移出而删掉）；
                          action 图标用 icons/icon48.png
 src/icons/*              图标（16/48/128 + svg）
@@ -57,6 +63,24 @@ tools/audit-selectors.js 网易云选择器命中率审计（四种页面各跑�
 tools/inspect-fullscreen.js 全屏播放页状态探针（封面 / 背景 / 类名尺寸）
 tools/README.md          上面几个诊断脚本的用法说明
 ```
+
+### 网易云部分的代码约定（v6.6.3 起）
+
+- `src/netease/` 里的 5 个文件由 manifest 按 `theme → ui → backdrop → player → boot` 顺序
+  注入**同一个 isolated world**，共享全局作用域（所以 `const` 名不能跨文件重复；
+  代价是不能用 ES module，也不要引入打包器）。
+- **分层**：`theme` 只管样式与 token，`ui` 只做纯 DOM 文案改写，`backdrop` 只管 amlbg，
+  `player` 只管全屏状态 / 热区 / 键盘，`boot` 负责调度（`syncUi()` = `applyRenames()` +
+  同步观察目标）与开关。跨层调用只走函数（会提升），不要在顶层互相取值。
+- **开关幂等**：`enable()` 可重复调用（各 `start*` 内部有 guard）；`disable()` 用 `skinOn`
+  判断「本次页面是否启用过」，从没启用过就什么都不动（否则会覆盖站点自己的主题）。
+- **SPA 调度**：任何 DOM 变化都 `MutationObserver` → 400ms 节流 → `syncUi()`；
+  不要在里面做 O(全站) 的重活（`renameGeneric()` 已经跑过全站选择器）。
+- **历史命名对照**（迁移时改过，读老 issue / 老 commit 时用得上）：
+  `SIDEBAR_CSS → SKIN_CSS`、`applyHidden → applySkin`、`netease-hider-style → hush-skin`、
+  `albumBgActive/applyAlbumBgActive/setAlbumBgActive → vinylActive/applyVinylActive/scheduleVinylActive`、
+  `renameItems → applyRenames`、`startVinylBarWatcher → startHotZones`、`hideHoverChrome → hideChrome`。
+  存储 key 仍是 `netease-hider-enabled` / `netease-hider-mirror`（改了会丢用户设置）。
 
 ## 图标
 
@@ -96,7 +120,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
    （哈希会变，但 `Bar_` 前缀一般不变）
 5. **搜索框**：`.searchbox` 是未混淆类名（在顶部栏 / 内容区均有）。它的默认样式是
    `background-color:transparent` + 粉紫渐变 `::after` 描边环（`--s14tpfr6-1/7`）。
-   深灰主题下要强制深灰底、去掉渐变、加中性描边，用 `SIDEBAR_CSS` 里的
+   深灰主题下要强制深灰底、去掉渐变、加中性描边，用 `SKIN_CSS` 里的
    `html body .searchbox.searchbox{...!important}`（重复类名提高优先级，压过
    `.SearchWrapper_xxx .searchbox`）。
 
@@ -109,13 +133,13 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 主题名存在 `localStorage.currentTheme`（`light|dark|red|color|customskin`），
 应用挂载时读取它，并把对应场景的 token 写到 `<html>`。
 
-因此 `netease.js` 的做法（用户要的是 **Apple Music 深色**：纯黑底 + 近黑卡片 +
+因此 `src/netease/theme.js` 的做法（用户要的是 **Apple Music 深色**：纯黑底 + 近黑卡片 +
 品牌红 `#fa2d48`；不是官方的蓝灰 dark，也不是之前的深灰/绿）：
 
 - 页面脚本执行前（`run_at: document_start`）把 `currentTheme` 设成 `dark`，
   并同步注入深色主题样式，**无闪白**；
 - 站点在挂载时会往 `<html>` 写**行内** token（官方 dark）。行内非 `!important`
-  会被 `netease.js` 注入的 `<style id="netease-hider-theme">:root{--x:… !important}`
+  会被 `theme.js` 注入的 `<style id="hush-theme">:root{--x:… !important}`
   盖掉，所以最终一定是我们的主题；
 - `THEME_TOKENS = DARK_TOKENS + SURFACE_OVERRIDES + ACCENT_OVERRIDES`：
   - `SURFACE_OVERRIDES`：把“背景类” token 换成分层近黑：
@@ -123,15 +147,15 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
     浮层 `BG_ELEVATED=#2c2c2e` < tooltip `BG_TOOLTIP=#3a3a3c`；
   - `ACCENT_OVERRIDES`：Apple Music 红 `#fa2d48`（`ACCENT_HEX` / `ACCENT_FILL`）
     → `colorPrimary1..8`、`colorSecondary1_1/1_2`、`colorFunction11/12`、`colorSidebar9..12`；
-  - 实心按钮 / 播放键：`ACCENT_TEXT_ON_FILL=#ffffff`（红底白字，见 `SIDEBAR_CSS` 的
+  - 实心按钮 / 播放键：`ACCENT_TEXT_ON_FILL=#ffffff`（红底白字，见 `SKIN_CSS` 的
     `.cmd-button-surface-pri` / `playorPauseIconStyle` 规则）；
 - **全屏页 token 覆盖**：全屏播放页 `VinylPageContainer` 会用专辑主色在**容器上**
   重定义整套 `color*` token（`:root` 盖不过它：CSS 变量就近继承）。所以
-  `albumTokenResetCss()` 把 `THEME_TOKENS` 再写一份到
+  `vinylTokenCss()` 把 `THEME_TOKENS` 再写一份到
   `[class*="VinylPageContainer"],#root,body`（`!important`）。
 - **字体**：站点文本字体是一串写死的系统字体栈
   （`-apple-system / Helvetica / PingFang SC / Microsoft YaHei ...`），
-  `SIDEBAR_CSS` 里用 `html body, html body * { font-family: sans-serif !important }`
+  `SKIN_CSS` 里用 `html body, html body * { font-family: sans-serif !important }`
   全部换成通用 `sans-serif`（走浏览器字体设置里的默认值）。
   站点唯一的 webfont 是 `dolphin` / `dolphin-s`（播放量「万/亿/千」数字字体）和
   `desktop-ui-tag-font`，一并换掉即可；**图标是 SVG，不是图标字体，不受影响**，
@@ -150,9 +174,9 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 若站点升级后主题不对，排查方式：
 在已登录页面 Console 里看 `localStorage.currentTheme` 与 `<html>` 的 inline style；
 必要时从站点 JS（`@cloudmusic-desktop` tokens）重新导出 80 个 token 的 dark/default 值，
-替换 `netease.js` 里的 `LIGHT_TOKENS` / `DARK_TOKENS`。
+替换 `src/netease/theme.js` 里的 `LIGHT_TOKENS` / `DARK_TOKENS`。
 
-改配色只需要动 `netease.js` 顶部的 `BG_*` / `ACCENT_*` 常量（`SIDEBAR_CSS` 与
+改配色只需要动 `src/netease/theme.js` 顶部的 `BG_*` / `ACCENT_*` 常量（`SKIN_CSS` 与
 `SURFACE_OVERRIDES` / `ACCENT_OVERRIDES` 都引用它们），以及 `popup.html` 里的
 `background` / `.tile.on` 渐变。
 
@@ -174,15 +198,15 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 ## 网易云：JS 侧改动（改名 / 文字隐藏 / 全屏封面）
 
-`SIDEBAR_CSS` 只能“隐藏/换肤”，改不了文字，所以下面几件在 JS 里做，统一挂在一个
+`SKIN_CSS` 只能“隐藏/换肤”，改不了文字，所以下面几件在 JS 里做，统一挂在一个
 `MutationObserver`（`document.documentElement`，childList+subtree，400ms 节流）上，
-回调跑 `renameItems()`（幂等，只在值变化时写）：
+回调跑 `applyRenames()`（幂等，只在值变化时写）：
 
 - **侧栏改名**：`SIDEBAR_RENAME` = `#community→FOLLOWING`、`#myFavoriteMusic→FAVORITES`、
   `#myFavorite→COLLECTION`；配套 CSS 加 `text-transform:uppercase` / `letter-spacing`，
   隐藏 `IconWrapper` 与心形装饰。分组标题「创建的歌单」由 `SIDEBAR_GROUP_RENAME` 改成
   `PLAYLISTS`（保留后面的数字），用 `replaceTextDeep()` 限定深度替换文本节点。
-- **收藏按钮：只藏底栏**：用户要收藏专辑 / 歌曲，所以 `SIDEBAR_CSS` 里
+- **收藏按钮：只藏底栏**：用户要收藏专辑 / 歌曲，所以 `SKIN_CSS` 里
   `[title="收藏"]` / `[title="取消收藏"]` / `.collect-btn` **全局都不隐藏**；
   `button:has(.cmd-icon-collect)` 与 `[title="收藏到歌单"]` 前面加了
   `[class*="DefaultBarWrapper"]` / `[class*="VinylPageBarWrapper"]` 限定，
@@ -203,14 +227,14 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - **进度条上的「高潮」标记点已隐藏**（用户要求）：站点在 `StyledSliderContainer` 里有一个
   `.dots` 容器，里面是 `.chorus-mark`（`ChorusMarkDot_c1xsqzfc`）；普通底栏
   （`slider-default`，即“外部页面”的底栏）与全屏底栏（`slider-vinyl`）各一个。
-  `SIDEBAR_CSS` 里用 `html body .dots .chorus-mark, html body [class*="ChorusMark"]{display:none}`
+  `SKIN_CSS` 里用 `html body .dots .chorus-mark, html body [class*="ChorusMark"]{display:none}`
   一并隐藏，**别把 `.dots` / 整个滑块隐藏**（那会把进度条本体也藏掉）。
 
-**全屏封面**（常量在 `netease.js` 顶部，CSS 在 `SIDEBAR_CSS`）：
+**全屏封面**（逻辑在 `player.js`，CSS 在 `theme.js` 的 `SKIN_CSS`）：
 - 歌曲全屏封面 `VinylCoverContainer`、播客（声音）全屏封面 `VoiceCoverContainer`
   （内层是 `.cover`）。两者都做：居中、`min(56vh,56vw)`、静止、随底栏移动（底栏滑出 `-6vh`，
   隐藏回正）。JS 里 `COVER_SELECTOR` 同时选中两种封面，`IntersectionObserver` 逐个观察，
-  任一可见即算全屏（`setAlbumBgActive`）。
+  任一可见即算全屏（`scheduleVinylActive`）。
 - `.cover-area` 用 `position:fixed + 100vw/100vh`（祖先带 transform，`inset:0` 会算偏）；
   `VinylCoverContainer` 固定 `min(56vh,56vw)` + `translateY(-6vh)`。
 - **背景 = 和普通页同一套 amlbg mesh**（v6.6.0 起，用户要求的）：把
@@ -233,16 +257,16 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
     而黑白 / 白底封面必须少压（0.6 会变成一片中灰，0.32 才透得出那点暖色）。
   - `lum` / `chroma` 由 `artworkStats(img)`（16×16 canvas，一次 getImageData）算，
     换歌时更新，两边都跟着动。
-- **全屏判定「进快退慢」**（`setAlbumBgActive` + `ensureVinylModeWatcher`）：
+- **全屏判定「进快退慢」**（`scheduleVinylActive` + `ensureVinylModeWatcher`）：
   进 —— 监听 `body` 的 `class`（站点一点小封面就同步挂 `vinyl-mode`），MutationObserver
   是 microtask，在下一帧画出来之前就把 `.hush-vinyl-active` 挂上，所以歌单序号 / 时间数字
   **不会先闪一下再消失**（`IntersectionObserver` 慢好几帧，这正是之前「数字残留一会儿」的原因）；
   退 —— `IntersectionObserver` 为准，延迟 300ms 再收，避开进/退场动画期间封面 `0×0` 的抖动。
 
-**全屏底栏自动隐藏**（`startVinylBarWatcher` + `SIDEBAR_CSS` 末尾规则）：
+**全屏底栏自动隐藏**（`startVinylBarWatcher` + `SKIN_CSS` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，
   一摘掉旧规则就全失效，底栏于是被“唤醒”）：
-  - `hush-vinyl-active`：由 `setAlbumBgActive`（封面可见 = 全屏）维护；
+  - `hush-vinyl-active`：由 `scheduleVinylActive`（封面可见 = 全屏）维护；
   - `hush-vinyl-bar-show`：`mousemove`（rAF 节流）判断 `clientY >= innerHeight - 120`。
     （同一个 handler 还管普通底栏 / 侧边栏 / 顶栏，见「整页背景 / 自动隐藏的 chrome」。）
 - 隐藏态：`VinylPageBarWrapper` 的 `.side` / `.middle button` /
@@ -292,10 +316,10 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   3. 参数（v6.6.0 起质量优先，用户插电 + wifi）：`renderScale 1`（不降采样）、
      `framesPerSecond 30`；颜色是**普通页 / 全屏两套**，见上面「两套颜色参数」；
   4. 全屏时**不暂停**（背景就是 mesh，暂停会变黑）；只在关掉开关时 `destroy()` 并移除 host。
-- **`SIDEBAR_CSS` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
-  结果 `SIDEBAR_CSS` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
+- **`SKIN_CSS` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
+  结果 `SKIN_CSS` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
   所有 `html.hush-vinyl-active` 规则失效）。改完用
-  `node -e` 量一下 `SIDEBAR_CSS` 的长度（正常 ~19.7k，且里面不该有反引号）。
+  `node -e` 量一下 `SKIN_CSS` 的长度（正常 ~19.7k，且里面不该有反引号）。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
   这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
   6.6.0 起跑全分辨率（`renderScale 1`）+ 30fps，1440p 全屏 ≈2ms/帧 → 约 6% GPU，
@@ -333,19 +357,19 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 `[class*="StickyOper"]`（标题 + 播放 / ... ），用户不要 —— `display:none` 整条藏掉。
 页头本身（不滚动时的标题）照旧保留，**别把 HeaderRow 一起藏了**。
 
-热区常量都在 `netease.js` 的 `startVinylBarWatcher()` 附近：`SIDEBAR_EDGE=12` /
+热区常量都在 `src/netease/player.js` 的 `startHotZones()` 附近：`SIDEBAR_EDGE=12` /
 `SIDEBAR_HOLD=210` / `HEADER_EDGE=12` / `HEADER_HOLD=80` / `BAR_ZONE=96` /
 `VINYL_BAR_ZONE=120`。默认全部收起（CSS 用 `html:not(.xxx)`），鼠标离开窗口
-（`mouseleave`）时 `hideHoverChrome()` 全收起。全屏（`hush-vinyl-active`）时侧栏 / 顶栏 /
+（`mouseleave`）时 `hideChrome()` 全收起。全屏（`hush-vinyl-active`）时侧栏 / 顶栏 /
 普通底栏都不参与。
 
 **全屏进度条颜色 = 站点默认**：全屏底栏的滑块是 `.slider-vinyl`，站点在它上面内联写
 `--track-color: linear-gradient(90deg, rgba(专辑色,.1), 专辑色)`。所以
-`SIDEBAR_CSS` 里那组「轨道浅灰 / 已播强调色 / 滑块白」的规则都用
+`SKIN_CSS` 里那组「轨道浅灰 / 已播强调色 / 滑块白」的规则都用
 `:not(.slider-vinyl)` 排除掉全屏滑块，否则会被压成固定的 Apple 红。
 普通底栏 / 音量条（`.slider-default`）仍然是强调色。
 
-## 网易云：键盘控制（`src/netease.js`）
+## 网易云：键盘控制（`src/netease/player.js`）
 
 - 快捷键：**↓ 播放 / 暂停**，**← 上一首**，**→ 下一首**，全屏时 **Esc 退出全屏**
   （不处理带修饰键的方向键）。
@@ -374,7 +398,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 1. 让用户在**已登录**的 WebPlayer 页面 F12 → Console，
    运行 `tools/diagnose.js`，把输出贴回来。
 2. 根据输出确认真实 DOM：栏目 ID 是否还在、类名前缀是否变了。
-3. 修改 `src/netease.js` 里的 `SIDEBAR_CSS` 模板字符串。
+3. 修改 `src/netease/theme.js` 里的 `SKIN_CSS` 模板字符串。
 4. 升 `src/manifest.json` 的 version（如 3.0.0 → 3.1.0）。
 5. 重新打包（见下），覆盖根目录 `hush.crx`，git 提交并推送。
 6. 提醒用户：刷新页面即可（同扩展 ID，拖入新 CRX 直接覆盖，不用先删旧版）。

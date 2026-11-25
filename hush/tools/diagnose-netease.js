@@ -46,8 +46,8 @@
   log('=== HUSH · NETEASE DIAGNOSTIC ===');
   log('url   :', location.href);
   log('when  :', new Date().toString());
-  log('hidden-style:', !!document.getElementById('netease-hider-style'),
-      '| theme-style:', !!document.getElementById('netease-hider-theme'));
+  log('skin-style:', !!document.getElementById('hush-skin'),
+      '| theme-style:', !!document.getElementById('hush-theme'));
 
   // ── 1. 主题状态 ─────────────────────────────────────────
   log('');
