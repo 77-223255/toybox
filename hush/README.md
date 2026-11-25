@@ -17,7 +17,8 @@ popup 里用**颜色**区分各自的独立开关（红 / 橙，两个）。
     [amlbg](https://github.com/nurislamaibekuly/amlbg)（反编译 Apple Music web 版
     复刻出来的 WebGL2 实现：封面多层旋转 + twist 扭曲 + 高斯 bloom + 过饱和），
     全分辨率、30fps、跟着封面换色；**普通页低饱和、全屏高饱和**（全屏还要和封面拉开
-    明度差，封面才跳出来），压暗量按封面亮度自适应；动效在 GPU 合成层上，实测 ~1–3ms/帧；
+    明度差，封面才跳出来），压暗量按封面亮度和彩度自适应（黑白/白底封面不会被压成中灰）；
+    动效在 GPU 合成层上，实测 ~1–3ms/帧；
   - 全站改用浏览器默认字体（`sans-serif`），不用站点字体栈和 dolphin 数字字体；
   - 侧栏三个栏目改名 **FOLLOWING / FAVORITES / COLLECTION**（大写、去图标）；
     分组标题「创建的歌单」改为 **PLAYLISTS**（保留数量）；

@@ -460,7 +460,12 @@ const SIDEBAR_CSS = `
     background: transparent !important;
     background-image: none !important;
   }
-  html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] {
+  /* 连子元素一起藏：站点给列表里那层 span（序号、时间）显式写了
+     visibility:visible，父级 hidden 会被它顶回来，于是进全屏的头几百毫秒
+     还能看见「01 02 03…」和时长数字。所以这里必须用星号把后代一起压。
+     （注意：这段 CSS 在模板字符串里，注释里千万别出现反引号，会把字符串提前截断。） */
+  html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"],
+  html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] * {
     visibility: hidden !important;
   }
   /* 站点在 CoverBackgroundContainer 里放了一层全屏 25% 黑纱（.mask, position:fixed），
@@ -1155,7 +1160,8 @@ const BACKDROP_COVER_SELECTOR =
 const BACKDROP_COVER_SIZE = 512;
 let backdrop = null;
 let backdropCoverUrl = '';
-let backdropLum = 0.5; // 封面平均亮度（0..1），决定两套参数的压暗量
+let backdropLum = 0.5; // 封面平均亮度（0..1）
+let backdropChroma = 0.4; // 封面平均彩度（0..1）：越"吵"的封面压得越多
 let backdropObserver = null;
 let backdropTargets = [];
 let backdropTimer = 0;
@@ -1189,10 +1195,13 @@ function backdropCoverSrc() {
   return '';
 }
 
-// 封面平均亮度（16×16 就够）：亮封面压得更狠、暗封面压得轻，
-// 这样换歌时白字的对比度基本恒定，不会一会儿刺眼一会儿看不清。
-// 读不了像素（理论上不会）就当中等亮度。
-function artworkLuminance(img) {
+// 封面统计（16×16 就够，读像素的成本可以忽略）：
+//   lum    —— 平均亮度：亮封面要多压一点，不然糊成一片白；
+//   chroma —— 平均彩度（max-min）/max：大红大紫的封面天生就吵，要多压一点。
+// 两个数一起决定压暗量，换歌时观感（白字对比度 + 鲜艳程度）基本恒定。
+// 读不了像素（理论上不会）就当中等值。
+function artworkStats(img) {
+  const fallback = { lum: 0.5, chroma: 0.4 };
   try {
     const n = 16;
     const canvas = document.createElement('canvas');
@@ -1201,16 +1210,22 @@ function artworkLuminance(img) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, n, n);
     const data = ctx.getImageData(0, 0, n, n).data;
-    let sum = 0;
+    let lumSum = 0;
+    let chromaSum = 0;
     let count = 0;
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 128) continue;
-      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      lumSum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+      const max = Math.max(r, g, b);
+      chromaSum += max ? (max - Math.min(r, g, b)) / max : 0;
       count++;
     }
-    return count ? sum / count : 0.5;
+    return count ? { lum: lumSum / count, chroma: chromaSum / count } : fallback;
   } catch (e) {
-    return 0.5;
+    return fallback;
   }
 }
 
@@ -1248,7 +1263,9 @@ async function updateBackdropCover() {
     // 中途又换歌了：丢掉这次结果，避免背景闪回上一首
     if (run !== backdropRun || !backdrop) return;
     backdropCoverUrl = url;
-    backdropLum = artworkLuminance(img);
+    const stats = artworkStats(img);
+    backdropLum = stats.lum;
+    backdropChroma = stats.chroma;
     backdrop.setCover(img);
     applyBackdropTuning();
   } catch (e) {
@@ -1274,12 +1291,16 @@ function applyBackdropTuning() {
   if (!backdrop) return;
   const vinyl = document.documentElement.classList.contains('hush-vinyl-active');
   const lum = backdropLum;
+  const chroma = backdropChroma;
   backdrop.setParameters(
     vinyl
       ? {
-          blackScrim: clampNum(0.5 + lum * 0.15, 0.5, 0.64),
-          saturationScale: 1.8,
-          brightness: 0.93,
+          // 几乎只看彩度：彩度高（大红大紫）要多压，不然刺眼；
+          // 彩度低（黑白封面、白底封面）要少压，不然就只剩一片中灰——
+          // 少压之后封面上那点若有若无的暖色/冷色才透得出来，不会「灰黑」。
+          blackScrim: clampNum(0.28 + chroma * 0.36, 0.28, 0.62),
+          saturationScale: 1.9,
+          brightness: 1.02,
         }
       : {
           blackScrim: clampNum(0.56 + lum * 0.22, 0.56, 0.8),

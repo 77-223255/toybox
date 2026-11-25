@@ -227,9 +227,12 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - **两套颜色参数**（`applyBackdropTuning()`，用户要求「反过来」）：
   - 普通页：`saturationScale 1.15`、`brightness 1.0`、`blackScrim = clamp(0.56+lum*0.22, .56, .8)`
     —— 背景只当氛围，卡片/文字是主角；
-  - 全屏：`saturationScale 1.8`、`brightness 0.93`、`blackScrim = clamp(0.5+lum*0.15, .5, .64)`
-    —— 浓、亮、跟封面拉开明度差（封面才跳出来）；实测红封面 0.42 太炸、0.55 刚好。
-  - `lum` = 封面平均亮度（`artworkLuminance(img)`，16×16 canvas），两边都跟着动。
+  - 全屏：`saturationScale 1.9`、`brightness 1.02`、
+    `blackScrim = clamp(0.28+chroma*0.36, .28, .62)` —— 浓、亮，跟封面拉开明度差；
+    **几乎只看彩度**：大红大紫要多压（实测红封面 0.42 太炸、0.53 刚好），
+    而黑白 / 白底封面必须少压（0.6 会变成一片中灰，0.32 才透得出那点暖色）。
+  - `lum` / `chroma` 由 `artworkStats(img)`（16×16 canvas，一次 getImageData）算，
+    换歌时更新，两边都跟着动。
 - **全屏判定「进快退慢」**（`setAlbumBgActive` + `ensureVinylModeWatcher`）：
   进 —— 监听 `body` 的 `class`（站点一点小封面就同步挂 `vinyl-mode`），MutationObserver
   是 microtask，在下一帧画出来之前就把 `.hush-vinyl-active` 挂上，所以歌单序号 / 时间数字
@@ -289,6 +292,10 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   3. 参数（v6.6.0 起质量优先，用户插电 + wifi）：`renderScale 1`（不降采样）、
      `framesPerSecond 30`；颜色是**普通页 / 全屏两套**，见上面「两套颜色参数」；
   4. 全屏时**不暂停**（背景就是 mesh，暂停会变黑）；只在关掉开关时 `destroy()` 并移除 host。
+- **`SIDEBAR_CSS` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
+  结果 `SIDEBAR_CSS` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
+  所有 `html.hush-vinyl-active` 规则失效）。改完用
+  `node -e` 量一下 `SIDEBAR_CSS` 的长度（正常 ~19.7k，且里面不该有反引号）。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
   这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
   6.6.0 起跑全分辨率（`renderScale 1`）+ 30fps，1440p 全屏 ≈2ms/帧 → 约 6% GPU，
