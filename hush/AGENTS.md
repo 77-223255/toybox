@@ -58,9 +58,12 @@ tools/README.md          上面几个诊断脚本的用法说明
 
 ## 图标
 
-`src/icons/icon.svg` 是唯一源文件：**极简**风格 —— 圆角方块里一坨**水彩**：
-多种鲜艳颜色互相晕染，再用 `feTurbulence` + `feDisplacementMap` 做噪声位移扭曲混合
-（不是单向渐变），正常亮度、不压暗；没有任何字母/图形。修改后用 rsvg-convert 重新生成三个 PNG：
+`src/icons/icon.svg` 是唯一源文件：**彩色渐变圆角方块**（v6.3.1 起）。
+图案来自用户的一张照片 `~/Pictures/20250913_Mac.png`（6016×3900 的蓝→红→橙→青渐变）：
+**裁中间的正方形**（`-crop 3900x3900+1058+0`），缩到 512×512、JPEG q92 后
+**base64 嵌进 `icon.svg` 的 `<image>`**，外面套 `rx=28`（约 22%）的圆角裁切。
+之所以嵌进 SVG：源文件只有一个、不依赖仓库里再放一张位图，且 rsvg-convert 能直接重建。
+没有字母/图形，不做压暗。修改后（换图 / 改裁切 / 改圆角）用 rsvg-convert 重新生成三个 PNG：
 
 ```bash
 cd src/icons
@@ -246,7 +249,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   `[class*="vinylImgCls"]`（站点自带的切换入口）。别当成“多余”删了。
 - 开关关掉时 `stopVinylBarWatcher()` / `stopVinylObserver()` 移除监听与 `<html>` 上的 class。
 
-## 整页背景 / 自动隐藏的 chrome（v6.3.0）
+## 整页背景 / 自动隐藏的 chrome（v6.3.0 起）
 
 用户要的是 Apple Music 那种「背景是封面、chrome 平时躲起来」的观感。四块：
 
@@ -260,7 +263,8 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   （`isPlaceholderCover()`）。
 - CSS：`html { background: #000 }` + `html body { background: transparent }`，
   封面画在 `html body::before`（`position:fixed; inset:-10%; z-index:-1`，
-  `filter: blur(45px) saturate(1.5)` + 0.55→0.72 的暗色渐变蒙版）。
+  `filter: blur(45px) saturate(1.6) brightness(1.06)` + 0.36→0.54 的暗色渐变蒙版
+  —— 用户嫌早先的 0.55/0.72 太灰蒙蒙，别再调回去）。
   `z-index:-1` 让它位于 html 底色之上、所有内容之下；**不要**把这个层写在 `body`
   自己的 background 上（那样没法 blur），也不要给 `body` 设不透明底色。
 - 侧边栏 `#contentContainer` 是半透明近黑（`SIDEBAR_TRANSLUCENT`）+ `backdrop-filter`，

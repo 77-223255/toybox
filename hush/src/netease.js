@@ -98,7 +98,8 @@ const SIDEBAR_CSS = `
   /* ── 普通页面：整页背景 = 当前封面放大模糊（Apple Music 式环境色），不再是黑灰底 ──
      - body 自身背景透明，封面画在 body::before 固定层上（z-index:-1 → 内容之下），
        封面 URL 由 JS 写进 --hush-album-cover（普通页 / 全屏页共用同一张）；
-     - 压一层暗色渐变 + 饱和，保证白字可读；图片本身是模糊的静态层，不耗性能；
+     - 只压一层轻的暗色渐变（0.4 → 0.58，用户嫌原来的 0.55/0.72 太灰）+ 饱和/微提亮，
+       保证白字可读又不至于灰蒙蒙；图片本身是模糊的静态层，不耗性能；
      - 页面自己的黑底（StyledBackground）和专辑页的内联渐变都让开，露出这层；
      - 全屏页另有自己的不透明背景（见下面 CoverBackgroundContainer 那一段）。── */
   html {
@@ -112,10 +113,10 @@ const SIDEBAR_CSS = `
     position: fixed;
     inset: -10%;
     z-index: -1;
-    background-image: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.72)), var(--hush-album-cover, none);
+    background-image: linear-gradient(rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.54)), var(--hush-album-cover, none);
     background-size: cover;
     background-position: center;
-    filter: blur(45px) saturate(1.5);
+    filter: blur(45px) saturate(1.6) brightness(1.06);
     pointer-events: none;
   }
   html:not(.hush-vinyl-active) body [class*="StyledBackground"],
@@ -472,7 +473,7 @@ const SIDEBAR_CSS = `
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: radial-gradient(120% 120% at 50% 0%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.32) 100%);
+    background: radial-gradient(120% 120% at 50% 0%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.2) 100%);
     pointer-events: none;
   }
 
