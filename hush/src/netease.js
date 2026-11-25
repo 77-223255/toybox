@@ -463,6 +463,11 @@ const SIDEBAR_CSS = `
   html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] {
     visibility: hidden !important;
   }
+  /* 站点在 CoverBackgroundContainer 里放了一层全屏 25% 黑纱（.mask, position:fixed），
+     普通页它 opacity 0，全屏时变成 1 —— 就是全屏「比非全屏灰」的原因，直接摘掉。 */
+  html.hush-vinyl-active [class*="CoverBackgroundContainer"] .mask {
+    display: none !important;
+  }
   /* ── 全屏底栏：平时只留进度条并落到底部，鼠标靠近底部时控制键滑出 ──
      html 上的 .hush-vinyl-active 由 JS（setAlbumBgActive，封面可见=全屏）维护，
      比站点随时会摘掉的 body.vinyl-mode 稳（鼠标移到左上角退出按钮时站点会摘掉
@@ -1150,7 +1155,7 @@ const BACKDROP_COVER_SELECTOR =
 const BACKDROP_COVER_SIZE = 512;
 let backdrop = null;
 let backdropCoverUrl = '';
-let backdropScrim = 0.56;
+let backdropLum = 0.5; // 封面平均亮度（0..1），决定两套参数的压暗量
 let backdropObserver = null;
 let backdropTargets = [];
 let backdropTimer = 0;
@@ -1243,7 +1248,7 @@ async function updateBackdropCover() {
     // 中途又换歌了：丢掉这次结果，避免背景闪回上一首
     if (run !== backdropRun || !backdrop) return;
     backdropCoverUrl = url;
-    backdropScrim = clampNum(0.34 + artworkLuminance(img) * 0.46, 0.34, 0.74);
+    backdropLum = artworkLuminance(img);
     backdrop.setCover(img);
     applyBackdropTuning();
   } catch (e) {
@@ -1259,15 +1264,29 @@ function amlbgCtor() {
   return typeof ctor === 'function' ? ctor : null;
 }
 
-// 全屏时没有密集的卡片帮忙压暗，再压深一点，观感更像 Apple 的 Now Playing
+// 两种场景两套颜色（用户要求反过来：全屏鲜艳、和封面拉开差距；普通页别这么鲜艳，要读字）：
+//   普通页 —— 低饱和（1.15）+ 正常亮度 + 压得比较狠：背景只是"氛围"，卡片和文字是主角；
+//   全屏   —— 高饱和（1.8）+ 略压暗 + 压得浅一档：浓、深、亮，跟（通常偏亮的）封面
+//             拉开明度差，封面才跳出来；但也不能浅到刺眼，实测红封面 0.42 太炸、0.55 刚好。
+// 两个 scrim 都跟着封面亮度动（lum 越大越压），避免淡封面糊成一片白、深封面糊成一片黑。
+// 站点那层 25% 黑纱已经在全屏里摘掉了，所以 scrim 是唯一变量。
 function applyBackdropTuning() {
   if (!backdrop) return;
   const vinyl = document.documentElement.classList.contains('hush-vinyl-active');
-  backdrop.setParameters({
-    blackScrim: clampNum(backdropScrim + (vinyl ? 0.1 : 0), 0, 0.9),
-    saturationScale: 1.35,
-    brightness: 1.05,
-  });
+  const lum = backdropLum;
+  backdrop.setParameters(
+    vinyl
+      ? {
+          blackScrim: clampNum(0.5 + lum * 0.15, 0.5, 0.64),
+          saturationScale: 1.8,
+          brightness: 0.93,
+        }
+      : {
+          blackScrim: clampNum(0.56 + lum * 0.22, 0.56, 0.8),
+          saturationScale: 1.15,
+          brightness: 1,
+        },
+  );
 }
 
 function startBackdrop() {
@@ -1285,11 +1304,11 @@ function startBackdrop() {
         renderScale: 1,
         framesPerSecond: 30,
         motion: 'auto',
-        // 颜色：amlbg 默认 0.5 偏亮、0.78 偏灰暗；压暗量按封面亮度自适应
-        // （artworkLuminance → backdropScrim），这里只是封面还没到之前的初值
-        blackScrim: backdropScrim,
-        saturationScale: 1.35,
-        brightness: 1.05,
+        // 颜色：封面还没到之前先给普通页那套（dark 0.67 / sat 1.15）；
+        // 真正的两套参数（普通页 / 全屏）由 applyBackdropTuning() 按封面亮度算
+        blackScrim: 0.67,
+        saturationScale: 1.15,
+        brightness: 1,
         colorGrade: true,
       },
     });
@@ -1377,7 +1396,7 @@ const vinylVisible = new WeakMap();
 // 音乐封面 VinylCoverContainer / 播客（声音）封面 VoiceCoverContainer
 const COVER_SELECTOR = '[class*="VinylCoverContainer"], [class*="VoiceCoverContainer"]';
 
-function setAlbumBgActive(active) {
+function applyAlbumBgActive(active) {
   if (active === albumBgActive) return;
   albumBgActive = active;
   // 用我们自己维护的类驱动全屏底栏样式（站点会在 hover 退出按钮时摘掉 body.vinyl-mode）
@@ -1390,6 +1409,46 @@ function setAlbumBgActive(active) {
   applyBackdropTuning();
 }
 
+// 全屏是「进快退慢」：
+//   进 —— 站点一点小封面就同步把 body.vinyl-mode 挂上，MutationObserver 是 microtask，
+//        回调在下一帧渲染前跑完，所以普通页那一屏（歌单序号、时间数字、卡片）会被
+//        在**画出来之前**就 visibility:hidden，不会出现「闪一下再消失」的残留。
+//        IntersectionObserver 要等布局/交叉计算，慢好几帧，正是之前数字会停留一会儿的原因。
+//   退 —— 延迟 300ms 再收，避开进场/退场动画期间封面 0×0 的抖动，防止背景闪黑。
+let vinylOffTimer = 0;
+function setAlbumBgActive(active) {
+  if (active) {
+    if (vinylOffTimer) {
+      clearTimeout(vinylOffTimer);
+      vinylOffTimer = 0;
+    }
+    applyAlbumBgActive(true);
+    return;
+  }
+  if (!albumBgActive || vinylOffTimer) return;
+  vinylOffTimer = window.setTimeout(() => {
+    vinylOffTimer = 0;
+    applyAlbumBgActive(false);
+  }, 300);
+}
+
+// body.vinyl-mode 一出现就同步跟进（见上面「进快退慢」）
+let vinylModeObserver = null;
+function ensureVinylModeWatcher() {
+  if (vinylModeObserver || !document.body) return;
+  vinylModeObserver = new MutationObserver(() => {
+    if (document.body.classList.contains('vinyl-mode')) setAlbumBgActive(true);
+  });
+  vinylModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+}
+
+function stopVinylModeWatcher() {
+  if (vinylModeObserver) {
+    vinylModeObserver.disconnect();
+    vinylModeObserver = null;
+  }
+}
+
 // 用 IntersectionObserver 判断全屏封面是否可见：全屏播放器在普通页常驻但 0×0，
 // 可见性变化会回调，无需每秒 getBoundingClientRect（避免强制布局）。
 // 音乐 / 播客两种封面容器都观察。
@@ -1398,6 +1457,7 @@ function coverEls() {
 }
 
 function ensureVinylObserver() {
+  ensureVinylModeWatcher();
   const els = coverEls();
   if (!els.length) return;
   const same = vinylObserver && els.length === vinylTargets.length &&
@@ -1420,6 +1480,11 @@ function stopVinylObserver() {
   if (vinylObserver) {
     vinylObserver.disconnect();
     vinylObserver = null;
+  }
+  stopVinylModeWatcher();
+  if (vinylOffTimer) {
+    clearTimeout(vinylOffTimer);
+    vinylOffTimer = 0;
   }
   vinylTargets = [];
   albumBgActive = false;

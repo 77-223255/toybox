@@ -221,10 +221,20 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   封面 / 底栏 / 进度条都还留着，不透明层只剩它们自己。
   **不要**再用旧的「封面放大 + `filter:blur(60px)`」方案（已删：`--hush-album-cover`、
   `updateAlbumBg()`、`clearAlbumBg()` 都不在了）。
-- 全屏时没有密集的卡片帮忙压暗，所以同一个 mesh 会再压深一点
-  （`applyBackdropTuning()`：`blackScrim + 0.1`），观感更接近 Apple 的 Now Playing。
-- **用 `IntersectionObserver` 判断全屏可见性**（播放器在普通页常驻但 `0×0`），
-  任一封面可见即 `setAlbumBgActive(true)` → 切 `<html>.hush-vinyl-active` + `applyBackdropTuning()`。
+- **站点自己那层全屏黑纱要摘掉**：`CoverBackgroundContainer > .mask`（`position:fixed`、
+  `rgba(0,0,0,.25)`，普通页 `opacity:0`、全屏变 1）。它才是「全屏比非全屏灰」的元凶，
+  `html.hush-vinyl-active [class*="CoverBackgroundContainer"] .mask{display:none}`。
+- **两套颜色参数**（`applyBackdropTuning()`，用户要求「反过来」）：
+  - 普通页：`saturationScale 1.15`、`brightness 1.0`、`blackScrim = clamp(0.56+lum*0.22, .56, .8)`
+    —— 背景只当氛围，卡片/文字是主角；
+  - 全屏：`saturationScale 1.8`、`brightness 0.93`、`blackScrim = clamp(0.5+lum*0.15, .5, .64)`
+    —— 浓、亮、跟封面拉开明度差（封面才跳出来）；实测红封面 0.42 太炸、0.55 刚好。
+  - `lum` = 封面平均亮度（`artworkLuminance(img)`，16×16 canvas），两边都跟着动。
+- **全屏判定「进快退慢」**（`setAlbumBgActive` + `ensureVinylModeWatcher`）：
+  进 —— 监听 `body` 的 `class`（站点一点小封面就同步挂 `vinyl-mode`），MutationObserver
+  是 microtask，在下一帧画出来之前就把 `.hush-vinyl-active` 挂上，所以歌单序号 / 时间数字
+  **不会先闪一下再消失**（`IntersectionObserver` 慢好几帧，这正是之前「数字残留一会儿」的原因）；
+  退 —— `IntersectionObserver` 为准，延迟 300ms 再收，避开进/退场动画期间封面 `0×0` 的抖动。
 
 **全屏底栏自动隐藏**（`startVinylBarWatcher` + `SIDEBAR_CSS` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，
@@ -276,11 +286,8 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
      `coverThumbUrl()` 换成 **512y512**（几十 KB）后由**我们自己 `new Image()` + `crossOrigin`**
      加载 —— amlbg 内部会 canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
      加载带 8s 超时，失败不记住 URL（下次还能重试）；
-  3. 参数（v6.6.0：用户插电 + wifi，改成质量优先）：`renderScale 1`（不降采样）、
-     `framesPerSecond 30`、`saturationScale 1.35`、`brightness 1.05`、
-     `blackScrim` **按封面亮度自适应**（`artworkLuminance(img)` 读 16×16 的平均亮度 →
-     `clamp(0.34 + lum*0.46, 0.34, 0.74)`；亮封面压得狠、暗封面压得轻，换歌时白字对比度恒定，
-     不会一会儿刺眼一会儿发灰），全屏再 `+0.1`（`applyBackdropTuning()`）；
+  3. 参数（v6.6.0 起质量优先，用户插电 + wifi）：`renderScale 1`（不降采样）、
+     `framesPerSecond 30`；颜色是**普通页 / 全屏两套**，见上面「两套颜色参数」；
   4. 全屏时**不暂停**（背景就是 mesh，暂停会变黑）；只在关掉开关时 `destroy()` 并移除 host。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
   这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
