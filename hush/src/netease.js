@@ -1,18 +1,18 @@
 // Hush — Netease Content Script
 //
-// 由 popup 的单个 ON/OFF 开关统一控制，做六类事：
-//   1) 隐藏用不到的 UI（侧栏栏目 / logo / 右上角账户区 / 评论 / 收藏 / VIP /
-//      进度条上的「高潮」小圆点）
-//   2) 换肤：站点自带 design token 主题系统（80 个 token，场景 dark 等）。
-//      页面加载前把 localStorage.currentTheme 设成 "dark"（无闪白），
+// 由 popup 的单个 ON/OFF 开关统一控制，做五类事：
+//   1) 换肤：站点自带 design token 主题系统（~80 个 token，dark 场景）。
+//      页面脚本执行前先把 localStorage.currentTheme 写成 "dark"（避免闪白），
 //      再用 <style>!important 把 token 盖成 Apple Music 深色（色板见下面的常量）。
-//      全屏页会在容器上重定义整套 token，故 albumTokenResetCss() 再写一份到容器上。
-//   3) 侧栏三个栏目改英文名、去图标（JS；SPA 重渲染后由 MutationObserver 重跑）
-//   4) 整页背景 = 当前封面的模糊放大层（Apple Music 式环境色）：普通页和全屏页共用；
-//      全屏播放页只留居中的静止封面；
-//      左上角「退出全屏纯享」按钮直接隐藏
-//   5) 键盘控制：↓ 播放 / 暂停，← 上一首，→ 下一首（底栏与全屏底栏通用）；
-//      全屏时 Esc 退出全屏（代点那个被隐藏的按钮）
+//      全屏页会在容器上重定义整套 token，所以 vinylTokenCss() 再写一份到容器上。
+//   2) 隐藏用不到的 UI（侧栏栏目 / logo / 右上角账户区 / 评论 / 已购徽标 /
+//      进度条上的「高潮」小圆点；收藏只在底栏隐藏，VIP 与音质标识保留）
+//   3) 中文 UI → 英文（侧栏栏目、页面 tab、表头、搜索页前缀…）；站点是 SPA，
+//      重渲染后由 MutationObserver 节流重跑
+//   4) 整页背景 = 封面驱动的 Apple Music 动画 mesh（vendor/amlbg.js，WebGL2）：
+//      普通页和全屏播放页共用同一张 canvas
+//   5) 布局与交互：侧栏 / 顶栏 / 底栏收进屏幕边缘的「热区」自动显隐、全屏只留
+//      居中封面、方向键控制播放、Esc 退出全屏
 //
 // 约定：不动会随构建变化的哈希类名，只用稳定 ID / 未混淆语义类名 / 前缀属性选择器。
 
@@ -27,18 +27,19 @@ const BG_TOOLTIP = '#3a3a3c';
 
 // Apple Music 红 #fa2d48
 const ACCENT_HEX = '#fa2d48'; // 高亮：图标 / 进度 / hover / 红心
-const ACCENT_BRIGHT = '250, 45, 72'; // #fa2d48
-const ACCENT_FILL = '250, 45, 72'; // #fa2d48
-const ACCENT_FILL_DEEP = '200, 30, 55'; // #c81e37
+const ACCENT_FILL = '250, 45, 72'; // #fa2d48 的 rgba 分片
+const ACCENT_FILL_DEEP = '200, 30, 55'; // #c81e37，实心按钮渐变的深色端
 const ACCENT_TEXT_ON_FILL = '#ffffff'; // 红底上用白字
 // 侧边栏是悬浮抽屉，会盖在内容（歌单封面等）上面，底不能太透，否则文字看不清
 const SIDEBAR_TRANSLUCENT = 'rgba(17, 17, 19, 0.94)';
 
-const SIDEBAR_CSS = `
+const SKIN_CSS = `
   /* ══════════════════════════════════════════════════════════════
-   * Hush · 网易云 WebPlayer 定制
-   * 只做两件事：① 按站点真实类名「隐藏 / 换肤」 ② 全屏播放页精简
+   * Hush · 网易云 WebPlayer 定制皮肤
+   * 内容：① 隐藏 / 换肤 ② 布局外科手术（侧栏 / 顶栏 / 底栏收进热区）
+   *       ③ 全屏播放页精简 ④ 背景 canvas 宿主
    * 选择器优先级：稳定 ID > 未混淆语义类名 > 前缀属性选择器
+   * ⚠ 这是模板字符串：注释里不能出现反引号，否则字符串会被提前截断
    * ══════════════════════════════════════════════════════════════ */
 
   /* ── 字体：全站浏览器默认 sans-serif（站点写死的字体栈 + dolphin 数字字体都换掉） ── */
@@ -99,7 +100,7 @@ const SIDEBAR_CSS = `
      Apple 的 web 版做法（反编译结论，也是 amlbg 的复刻）：把封面复制成几层、
      叠 twist 扭曲 + 高斯 bloom + 拉饱和度，全在 GPU 上、15fps 跑。
      这里直接把 amlbg 塞进一个 fixed canvas 当最底层（vendor/amlbg.js），
-     JS 只负责「换封面 / 开关 / 全屏时暂停」，自己不再造背景效果。
+     JS 只负责「换封面 / 开关」，自己不再造背景效果。
      canvas 自带暗压（blackScrim），正文可读性不靠额外蒙版；
      页面的黑底与专辑页内联渐变都让开（见下一条规则），露出这层。 */
   html {
@@ -474,7 +475,7 @@ const SIDEBAR_CSS = `
     display: none !important;
   }
   /* ── 全屏底栏：平时只留进度条并落到底部，鼠标靠近底部时控制键滑出 ──
-     html 上的 .hush-vinyl-active 由 JS（setAlbumBgActive，封面可见=全屏）维护，
+     html 上的 .hush-vinyl-active 由 JS（scheduleVinylActive，封面可见=全屏）维护，
      比站点随时会摘掉的 body.vinyl-mode 稳（鼠标移到左上角退出按钮时站点会摘掉
      vinyl-mode，这就是之前“左上角也唤醒底栏”的原因）。
      .hush-vinyl-bar-show 由 mousemove 在鼠标进入视口底部 ~120px 时加。 */
@@ -682,9 +683,9 @@ const LIGHT_TOKENS = {
 };
 
 // 深色（站点 "dark" 场景 token）——打开开关时写入。
+// 只列「不被 SURFACE_OVERRIDES / ACCENT_OVERRIDES 覆盖」的那些：
+// 背景 / 强调色 / 少数表面由下面两张覆盖表决定，这里再写一遍没有意义。
 const DARK_TOKENS = {
-  colorBackground: 'rgba(19,19,26,1)',
-  colorBackgroundWhite: 'rgba(19,19,26,1)',
   colorBlack1: 'rgba(255,255,255,1)',
   colorBlack10: 'rgba(255,255,255,0.1)',
   colorBlack11: 'rgba(255,255,255,0.06)',
@@ -699,18 +700,11 @@ const DARK_TOKENS = {
   colorBlack9: 'rgba(255,255,255,0.25)',
   colorFunction1: 'rgba(255,255,255,0.9)',
   colorFunction10: 'rgba(255,255,255,0.15)',
-  colorFunction11: 'rgba(252,59,91,1)',
-  colorFunction12: 'rgba(252,61,73,1)',
   colorFunction13: 'rgba(50,119,255,1)',
   colorFunction14: 'rgba(119,88,255,1)',
-  colorFunction15: 'rgba(52,52,62,1)',
   colorFunction16: 'rgba(255,255,255,1)',
-  colorFunction17: 'rgba(45,45,56,1)',
   colorFunction2: 'rgba(255,255,255,0.06)',
-  colorFunction3: 'rgba(27,27,36,0.9)',
-  colorFunction4: 'rgba(45,45,56,1)',
   colorFunction5: 'rgba(255,255,255,0.2)',
-  colorFunction6: 'rgba(27,27,36,0.5)',
   colorFunction7: 'rgba(255,255,255,0.7)',
   colorFunction8: 'rgba(255,255,255,1)',
   colorFunction9: 'rgba(255,255,255,0.08)',
@@ -719,16 +713,6 @@ const DARK_TOKENS = {
   colorMask3: 'rgba(0,0,0,0.25)',
   colorMask4: 'rgba(0,0,0,0.1)',
   colorMask5: 'rgba(0,0,0,0)',
-  colorPrimary1: 'rgba(255,58,58,1)',
-  colorPrimary2: 'rgba(255,58,58,0.9)',
-  colorPrimary3: 'rgba(255,58,58,0.8)',
-  colorPrimary4: 'rgba(255,58,58,0.6)',
-  colorPrimary5: 'rgba(255,58,58,0.4)',
-  colorPrimary6: 'rgba(255,58,58,0.3)',
-  colorPrimary7: 'rgba(255,58,58,0.1)',
-  colorPrimary8: 'rgba(255,58,58,0.08)',
-  colorSecondary1_1: 'rgba(252,59,91,1)',
-  colorSecondary1_2: 'rgba(252,61,73,1)',
   colorSecondary2_1: 'rgba(255,58,58,1)',
   colorSecondary2_2: 'rgba(94,124,189,1)',
   colorSecondary2_3: 'rgba(54,178,133,1)',
@@ -739,9 +723,6 @@ const DARK_TOKENS = {
   colorSecondary3_4: 'rgba(255,255,255,0.1)',
   colorSecondary4: 'rgba(211,160,59,1)',
   colorSidebar1: 'rgba(255,255,255,1)',
-  colorSidebar10: 'rgba(252,61,73,1)',
-  colorSidebar11: 'rgba(252,59,91,1)',
-  colorSidebar12: 'rgba(252,61,73,1)',
   colorSidebar13: 'rgba(255,255,255,1)',
   colorSidebar2: 'rgba(255,255,255,0.7)',
   colorSidebar3: 'rgba(255,255,255,0.6)',
@@ -750,7 +731,6 @@ const DARK_TOKENS = {
   colorSidebar6: 'rgba(255,255,255,0.06)',
   colorSidebar7: 'rgba(255,255,255,0.03)',
   colorSidebar8: 'rgba(255,255,255,1)',
-  colorSidebar9: 'rgba(252,59,91,1)',
   colorWhite1: 'rgba(255,255,255,1)',
   colorWhite10: 'rgba(255,255,255,0.1)',
   colorWhite11: 'rgba(255,255,255,0.06)',
@@ -779,10 +759,8 @@ const SURFACE_OVERRIDES = {
   colorFunction15: BG_TOOLTIP, // tooltip，保留一点层次
 };
 
-// Hacker News 橙强调色：
-//   - #FF6600：图标 / 文字 / 进度条 / 小圆点等小面积高亮
-//   - #FF6600 → #E65C00：实心按钮 / 播放键渐变填充，配黑字
-// 只改“品牌主色”家族；语义色（错误红 / 成功绿 / 蓝 / 黄 / 紫）保持原样。
+// 强调色：Apple Music 红只替换「品牌主色」家族（图标 / 进度 / 红心 / 实心按钮渐变），
+// 语义色（错误红 / 成功绿 / 蓝 / 黄 / 紫）保持站点原样。
 const ACCENT_OVERRIDES = {
   colorPrimary1: `rgba(${ACCENT_FILL},1)`,
   colorPrimary2: `rgba(${ACCENT_FILL},0.9)`,
@@ -794,20 +772,23 @@ const ACCENT_OVERRIDES = {
   colorPrimary8: `rgba(${ACCENT_FILL},0.08)`,
   colorSecondary1_1: `rgba(${ACCENT_FILL},1)`,
   colorSecondary1_2: `rgba(${ACCENT_FILL_DEEP},1)`,
-  colorFunction11: `rgba(${ACCENT_BRIGHT},1)`,
-  colorFunction12: `rgba(${ACCENT_BRIGHT},1)`,
-  colorSidebar9: `rgba(${ACCENT_BRIGHT},1)`,
-  colorSidebar10: `rgba(${ACCENT_BRIGHT},1)`,
-  colorSidebar11: `rgba(${ACCENT_BRIGHT},1)`,
-  colorSidebar12: `rgba(${ACCENT_BRIGHT},1)`,
+  colorFunction11: `rgba(${ACCENT_FILL},1)`,
+  colorFunction12: `rgba(${ACCENT_FILL},1)`,
+  colorSidebar9: `rgba(${ACCENT_FILL},1)`,
+  colorSidebar10: `rgba(${ACCENT_FILL},1)`,
+  colorSidebar11: `rgba(${ACCENT_FILL},1)`,
+  colorSidebar12: `rgba(${ACCENT_FILL},1)`,
 };
 
-// 最终主题 = 官方 dark 场景 + 黑橙背景 + HN 橙强调色
+// 最终主题 = 站点 dark 场景 + 我们的背景/表面 + Apple Music 红
 const THEME_TOKENS = Object.assign({}, DARK_TOKENS, SURFACE_OVERRIDES, ACCENT_OVERRIDES);
 
-const STYLE_ID = 'netease-hider-style';
-const THEME_STYLE_ID = 'netease-hider-theme';
+// 样式节点 id：hush-* 只是 DOM 标记，改名不影响已存的设置
+const SKIN_STYLE_ID = 'hush-skin';
+const THEME_STYLE_ID = 'hush-theme';
+// 存储 key 沿用历史名字（netease-hider-*）：改掉会让用户已有的开关状态丢失
 const STORAGE_KEY = 'netease-hider-enabled';
+// 站点自己的主题偏好 key：页面脚本执行前写成 dark，站点就会直接按深色挂载（不闪白）
 const THEME_KEY = 'currentTheme';
 // 同源 localStorage 镜像：让页面脚本执行前就能同步决定是否进入深色，避免闪白。
 const MIRROR_KEY = 'netease-hider-mirror';
@@ -828,6 +809,13 @@ function lsGet(key) {
   }
 }
 
+// token 表 → CSS 自定义属性声明串（复用：:root 主题 / 全屏页容器 / <html> 行内）
+function tokenDecls(tokens, important) {
+  return Object.keys(tokens)
+    .map((name) => `--${name}:${tokens[name]}${important ? ' !important' : ''};`)
+    .join('');
+}
+
 // 用 <style> + !important 写主题变量：站点自己也会往 <html> 写行内 token
 // （官方 dark），行内非 important 会被这里的 !important 盖掉，保证永远是我们的主题。
 function setThemeStyle(tokens) {
@@ -837,10 +825,7 @@ function setThemeStyle(tokens) {
     style.id = THEME_STYLE_ID;
     (document.head || document.documentElement).appendChild(style);
   }
-  const body = Object.keys(tokens)
-    .map((name) => `--${name}:${tokens[name]} !important;`)
-    .join('');
-  style.textContent = `:root{${body}}`;
+  style.textContent = `:root{${tokenDecls(tokens, true)}}`;
 }
 
 function clearThemeStyle() {
@@ -848,7 +833,8 @@ function clearThemeStyle() {
   if (style) style.remove();
 }
 
-// 关闭时把浅色 token 作为行内样式写回，顶掉站点在挂载时写入的深色行内值。
+// 关闭时把浅色 token 作为行内样式写回，顶掉站点在挂载时写入的深色行内值
+// （我们在页面脚本执行前把 currentTheme 写成了 dark，站点因此会挂一套深色行内 token）。
 function applyLightTokensInline() {
   const el = document.documentElement;
   if (!el) return;
@@ -870,30 +856,31 @@ function applyLightTheme() {
   lsSet(THEME_KEY, 'light');
 }
 
+
 // 全屏播放页（VinylPageContainer）会用专辑主色在**容器上**重定义整套 color* token，
-// 这层在容器上、:root 的主题盖不过它，于是把我们的主题 token 再写一遍到容器上
-// （!important），保证全屏页的按钮/文字也是我们的配色；
-// 专辑背景（CoverBackgroundContainer 的内联 linear-gradient）已经被设成透明，
-// 露出来的是 amlbg mesh，所以这里只关心 token。
-function albumTokenResetCss() {
-  const decls = Object.keys(THEME_TOKENS)
-    .map((name) => `--${name}:${THEME_TOKENS[name]} !important;`)
-    .join('');
-  return `[class*="VinylPageContainer"],#root,body{${decls}}`;
+// :root 上的主题盖不过它，于是把我们的 token 再写一遍到容器上（!important），
+// 保证全屏页的按钮 / 文字也是我们的配色。
+// 专辑页的内联渐变已经被设成透明，露出来的是 amlbg mesh，这里只关心 token。
+function vinylTokenCss() {
+  return `[class*="VinylPageContainer"],#root,body{${tokenDecls(THEME_TOKENS, true)}}`;
 }
 
-function applyHidden() {
-  if (!document.getElementById(STYLE_ID)) {
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = SIDEBAR_CSS + albumTokenResetCss();
-    (document.head || document.documentElement).appendChild(style);
-  }
+// 皮肤样式表 + 全屏容器 token，一次性挂到 <head>
+function applySkin() {
+  if (document.getElementById(SKIN_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = SKIN_STYLE_ID;
+  style.textContent = SKIN_CSS + vinylTokenCss();
+  (document.head || document.documentElement).appendChild(style);
 }
 
-function removeHidden() {
-  const style = document.getElementById(STYLE_ID);
+function removeSkin() {
+  const style = document.getElementById(SKIN_STYLE_ID);
   if (style) style.remove();
+}
+
+function skinMounted() {
+  return !!document.getElementById(SKIN_STYLE_ID);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -906,8 +893,8 @@ const SIDEBAR_RENAME = [
   ['#myFavoriteMusic', 'Favorites'],
   ['#myFavorite', 'Collection'],
 ];
-// 侧栏分组标题（带数量，如「创建的歌单 23」）→ 英文分区标题（Apple Music 式大写），保留数量
-const SIDEBAR_GROUP_RENAME = ['创建的歌单', 'PLAYLISTS'];
+// 侧栏分组标题（带数量，如「创建的歌单 23」）→ 英文分区标题（保留数量）
+const SIDEBAR_GROUP = { from: '创建的歌单', to: 'PLAYLISTS' };
 // 通用 UI 文案 → English（Apple Music 式 Title Case；不含歌名 / 专辑名等动态内容）
 const RENAME_TEXT = {
   // 侧栏 / 页面大标题
@@ -960,33 +947,6 @@ const RENAME_TEXT = {
   '万人收藏': '10K+ Saves',
   '纯音乐': 'Instrumental',
 };
-// 页面内 tab（.cmd-tabs-tab）标题：文字后面常带数字（如「歌曲 50」），
-// 用 replaceTextDeep 只换标题文字、保留数字。长词放前面，避免「歌手详情」被「歌手」误伤。
-const PAGE_TAB_RENAME = [
-  ['专辑详情', 'Details'],
-  ['歌手详情', 'Artist Bio'],
-  ['综合', 'All'],
-  ['单曲', 'Songs'],
-  ['歌单', 'Playlists'],
-  ['声音', 'Podcasts'],
-  ['播单', 'Shows'],
-  ['歌词', 'Lyrics'],
-  ['视频', 'Videos'],
-  ['相似歌手', 'Similar Artists'],
-  ['歌曲', 'Songs'],
-  ['专辑', 'Albums'],
-  ['评论', 'Comments'],
-  ['收藏者', 'Subscribers'],
-  ['全部', 'All'],
-  ['歌手', 'Artists'],
-  ['用户', 'Users'],
-  ['笔记', 'Notes'],
-  ['播客', 'Podcasts'],
-  ['关注', 'Following'],
-  ['最近一周', 'Past Week'],
-  ['所有时间', 'All Time'],
-];
-
 let renameObserver = null;
 let renameTimer = 0;
 
@@ -1012,129 +972,188 @@ function replaceTextDeep(el, from, to, depth) {
   return false;
 }
 
-// 一次扫描同时处理：评论/收藏标签、VIP 标签、栏目内页标题改名。
-// 幂等：只在值真的不同时写入，避免无意义的 DOM 变更/重排。
-function renameItems() {
+// ─────────────────────────────────────────────────────────────
+// 文案改写：中文 UI → 英文（Apple Music 式 Title Case）
+// 站点是 SPA，导航会重渲染，所以由 MutationObserver 节流后整体重跑一遍。
+// 每个子函数都先看「这一页有没有相关节点」，没有就立刻返回；全部幂等，
+// 只在值真的不同时写 DOM，避免无意义的变更 / 重排。
+// ─────────────────────────────────────────────────────────────
+
+// tab 的匹配顺序（长词在前），文案本身取自 RENAME_TEXT，避免同一份翻译写两遍。
+// 匹配规则：文字等于标题，或标题后紧跟数字（「歌曲 50」）。
+const TAB_ORDER = [
+  '专辑详情', '歌手详情', '相似歌手', '最近爱听', '最近听过',
+  '综合', '单曲', '歌单', '声音', '播单', '歌词', '视频', '歌曲',
+  '专辑', '评论', '收藏者', '全部', '歌手', '用户', '笔记', '播客',
+  '关注', '最近一周', '所有时间',
+];
+// tab 里个别标题和通用文案不同（不能复用 RENAME_TEXT 的那份翻译）
+const TAB_EXTRA = { '专辑详情': 'Details', '关注': 'Following' };
+
+function tabLabel(zh) {
+  return TAB_EXTRA[zh] || RENAME_TEXT[zh];
+}
+
+// 侧栏 tab：只改标题文字，保留数量（「创建的歌单 23」→「PLAYLISTS 23」）
+function renameSidebarEntries() {
   SIDEBAR_RENAME.forEach(([sel, label]) => {
     const item = document.querySelector(sel);
     if (!item) return;
     const title = item.querySelector('[class*="Title"]');
     if (title && title.textContent.trim() !== label) title.textContent = label;
   });
-  // 侧栏分组标题：「创建的歌单 23」→「PLAYLISTS 23」（保留数字）
-  const groupTitle = document.querySelector('[class*="LeftScrollContainer"] [class*="TitleContent"]');
-  if (groupTitle && groupTitle.textContent.indexOf(SIDEBAR_GROUP_RENAME[0]) !== -1) {
-    replaceTextDeep(groupTitle, SIDEBAR_GROUP_RENAME[0], SIDEBAR_GROUP_RENAME[1], 0);
+}
+
+function renameSidebarGroup() {
+  const title = document.querySelector('[class*="LeftScrollContainer"] [class*="TitleContent"]');
+  if (title && title.textContent.indexOf(SIDEBAR_GROUP.from) !== -1) {
+    replaceTextDeep(title, SIDEBAR_GROUP.from, SIDEBAR_GROUP.to, 0);
   }
-  // .cmd-tag / [class*="TagWrapper"] 必须全页扫：底栏里的 VIP 徐标在 main 之外。
-  // main [class*="Title"] 排除 TitleCell（每行曲目都是 TitleCell，量大且只含歌名，
-  // 不可能是要改名的页面标题；不排除会白遍历整个列表）。
-  // 页面内 tab（.cmd-tabs-tab，标题后常带数字 <sup>，如「歌曲 50」）：
-  // 只替换标题文字、保留数字。仅当剩余部分是数字时才匹配（避免「歌手详情」被「歌手」误伤）；
-  // 命中 HIDE_TABS_RE 的 tab 会被隐藏，跳过改名。
-  document.querySelectorAll('.cmd-tabs-tab').forEach((tab) => {
+}
+
+// 页面内 tab（.cmd-tabs-tab）：标题后常带数字 <sup>，只换标题、保留数字。
+// 先跳过要隐藏的那几个（HIDE_TABS_RE），免得白改一遍再藏。
+function renamePageTabs() {
+  const tabs = document.querySelectorAll('.cmd-tabs-tab');
+  if (!tabs.length) return;
+  tabs.forEach((tab) => {
     const text = tab.textContent.replace(/\s+/g, '');
     if (HIDE_TABS_RE.test(text)) return;
-    for (let i = 0; i < PAGE_TAB_RENAME.length; i++) {
-      const from = PAGE_TAB_RENAME[i][0];
+    for (let i = 0; i < TAB_ORDER.length; i++) {
+      const from = TAB_ORDER[i];
       const rest = text.slice(from.length);
       if (text === from || (text.startsWith(from) && /^\d/.test(rest))) {
-        replaceTextDeep(tab, from, PAGE_TAB_RENAME[i][1], 0);
+        replaceTextDeep(tab, from, tabLabel(from), 0);
         break;
       }
     }
   });
+}
 
-  // 关注页（社区）左上角标题「关注」→ Following；右上角「发布」按钮隐藏
-  const communityTitle = document.querySelector('#page_pc_community [class*="HeaderWrapper"] .title');
-  if (communityTitle && communityTitle.textContent.trim() === '关注') {
-    communityTitle.textContent = 'Following';
-  }
-  document.querySelectorAll('#page_pc_community button').forEach((btn) => {
-    if (btn.textContent.trim() === '发布' && btn.style.display !== 'none') {
-      btn.style.display = 'none';
-    }
+// 关注页（社区）：左上角标题「关注」→ Following；右上角「发布」按钮隐藏
+function renameCommunityPage() {
+  const root = document.querySelector('#page_pc_community');
+  if (!root) return;
+  const title = root.querySelector('[class*="HeaderWrapper"] .title');
+  if (title && title.textContent.trim() === '关注') title.textContent = 'Following';
+  root.querySelectorAll('button').forEach((btn) => {
+    if (btn.textContent.trim() === '发布' && btn.style.display !== 'none') btn.style.display = 'none';
   });
+}
 
-  // 用户主页计数标签：关注 / 粉丝
+// 用户主页计数标签：关注 / 粉丝
+function renameUserCounts() {
   document.querySelectorAll('.sns-cnt .follow, .sns-cnt .fans').forEach((el) => {
     replaceTextDeep(el, '关注', 'Following', 0);
     replaceTextDeep(el, '粉丝', 'Followers', 0);
   });
+}
 
-  // 底部 bar 弹出的播放列表侧栏（#page_pc_playlist）：标题 + 收藏全部 / 清空
+// 底栏弹出的播放列表侧栏（#page_pc_playlist）：标题 + 收藏全部 / 清空
+function renameQueueSheet() {
   const sheet = document.querySelector('#page_pc_playlist');
-  if (sheet) {
-    const sheetHead = sheet.querySelector('[class*="HeaderWrapper"] .left');
-    if (sheetHead) replaceTextDeep(sheetHead, '播放列表', 'Queue', 0);
-    sheet.querySelectorAll('[class*="HeaderWrapper"] .right .icon').forEach((ic) => {
-      replaceTextDeep(ic, '收藏全部', 'Save All', 0);
-      replaceTextDeep(ic, '清空', 'Clear', 0);
-    });
-  }
+  if (!sheet) return;
+  const head = sheet.querySelector('[class*="HeaderWrapper"] .left');
+  if (head) replaceTextDeep(head, '播放列表', 'Queue', 0);
+  sheet.querySelectorAll('[class*="HeaderWrapper"] .right .icon').forEach((ic) => {
+    replaceTextDeep(ic, '收藏全部', 'Save All', 0);
+    replaceTextDeep(ic, '清空', 'Clear', 0);
+  });
+}
 
-  // 专辑/歌单信息里的日期后缀：「2024-11-10创建」→「… Created」
+// 专辑 / 歌单信息里的日期后缀：「2024-11-10创建」→「… Created」
+function renameTimestamps() {
   document.querySelectorAll('.time').forEach((el) => {
     replaceTextDeep(el, '创建', ' Created', 0);
     replaceTextDeep(el, '发布', ' Released', 0);
   });
+}
 
-  // 搜索页（#page_pc_search_result）：前缀类通用文案
-  // （歌手：/ 歌单：/ 单曲: / 粉丝: / 播放：/ 播单：/ 的相关搜索如下）
-  const searchRoot = document.querySelector('#page_pc_search_result');
-  if (searchRoot) {
-    const PREFIX_RENAME = [
-      ['的相关搜索如下', 'Related searches'],
-      ['歌手：', 'Artist: '], ['歌手:', 'Artist: '],
-      ['歌单：', 'Playlist: '], ['歌单:', 'Playlist: '],
-      ['单曲:', 'Songs: '], ['单曲：', 'Songs: '],
-      ['粉丝:', ' Followers: '], ['粉丝：', ' Followers: '],
-      ['播放：', 'Plays: '], ['播放:', 'Plays: '],
-      ['播单：', 'Show: '], ['播单:', 'Show: '],
-    ];
-    searchRoot.querySelectorAll('*').forEach((el) => {
-      for (let i = 0; i < el.childNodes.length; i++) {
-        const node = el.childNodes[i];
-        if (node.nodeType !== 3) continue;
-        let t = node.textContent;
-        PREFIX_RENAME.forEach(([from, to]) => { if (t.indexOf(from) !== -1) t = t.replace(from, to); });
-        if (t !== node.textContent) node.textContent = t;
-      }
-    });
-  }
+// 搜索页（#page_pc_search_result）：前缀类通用文案
+// （歌手：/ 歌单：/ 单曲: / 粉丝: / 播放：/ 播单：/ 的相关搜索如下）
+const SEARCH_PREFIX_RENAME = [
+  ['的相关搜索如下', 'Related searches'],
+  ['歌手：', 'Artist: '], ['歌手:', 'Artist: '],
+  ['歌单：', 'Playlist: '], ['歌单:', 'Playlist: '],
+  ['单曲:', 'Songs: '], ['单曲：', 'Songs: '],
+  ['粉丝:', ' Followers: '], ['粉丝：', ' Followers: '],
+  ['播放：', 'Plays: '], ['播放:', 'Plays: '],
+  ['播单：', 'Show: '], ['播单:', 'Show: '],
+];
 
-  // 表格表头：`.th` 的 textContent 会混入排序提示（如「标题默认」），
-  // 所以直接改里面的叶子 `.title`，并用单数表头名。
-  const TH_RENAME = { '标题': 'Title', '专辑': 'Album', '喜欢': 'Likes', '时长': 'Duration', '热度': 'Plays' };
+function renameSearchPage() {
+  const root = document.querySelector('#page_pc_search_result');
+  if (!root) return;
+  root.querySelectorAll('*').forEach((el) => {
+    for (let i = 0; i < el.childNodes.length; i++) {
+      const node = el.childNodes[i];
+      if (node.nodeType !== 3) continue;
+      let t = node.textContent;
+      SEARCH_PREFIX_RENAME.forEach(([from, to]) => {
+        if (t.indexOf(from) !== -1) t = t.replace(from, to);
+      });
+      if (t !== node.textContent) node.textContent = t;
+    }
+  });
+}
+
+// 表格表头：`.th` 的 textContent 会混入排序提示（如「标题默认」），
+// 所以直接改里面的叶子 `.title`，并用单数表头名。
+const TABLE_HEAD_RENAME = { '标题': 'Title', '专辑': 'Album', '喜欢': 'Likes', '时长': 'Duration', '热度': 'Plays' };
+
+function renameTableHeaders() {
   document.querySelectorAll('main .th .title').forEach((el) => {
     const t = el.textContent.trim();
-    if (TH_RENAME[t]) el.textContent = TH_RENAME[t];
+    if (TABLE_HEAD_RENAME[t]) el.textContent = TABLE_HEAD_RENAME[t];
   });
+}
 
-  const nodes = document.querySelectorAll(
-    '[role="tab"], .cmd-tabs-tab, .cmd-tag, [class*="TagWrapper"], ' +
-    '#contentContainer [class*="Tab"], #contentContainer [class*="Title"], ' +
-    'main [class*="Tab"], main [class*="Title"]:not([class*="TitleCell"]), ' +
-    'main [class*="TabSection"] button, main .tag .text, main button, h1, h2, h3'
-  );
-  nodes.forEach((el) => {
+// 通用扫描：精确文案改名 + 隐藏不要的 tab / 徽标。
+// `.cmd-tabs-tab` 在这里出现一次是有意的：tab 那趟只处理「标题 + 数字」，
+// 而文字恰好等于某个键（例如单独一个「播放」）的 tab 只有这趟能命中。
+const GENERIC_SELECTOR =
+  '[role="tab"], .cmd-tabs-tab, .cmd-tag, [class*="TagWrapper"], ' +
+  '#contentContainer [class*="Tab"], #contentContainer [class*="Title"], ' +
+  'main [class*="Tab"], main [class*="Title"]:not([class*="TitleCell"]), ' +
+  'main [class*="TabSection"] button, main .tag .text, main button, h1, h2, h3';
+
+function renameGeneric() {
+  document.querySelectorAll(GENERIC_SELECTOR).forEach((el) => {
     const text = el.textContent.trim();
     if (HIDE_TABS_RE.test(text) || HIDE_TAG_RE.test(text)) {
       if (el.style.display !== 'none') el.style.display = 'none';
       return;
     }
     const next = RENAME_TEXT[text];
-    if (!next) return;
+    if (!next || el.textContent === next) return;
     if (el.children.length) {
       // 图标 + 文字的按钮 / 带子节点的标题：只替换文字节点，别动子元素
       replaceTextDeep(el, text, next, 0);
-    } else if (el.textContent !== next) {
+    } else {
       el.textContent = next;
     }
   });
+}
+
+// 观察目标会随页面结构变化（换页 / 重渲染），每次重跑都同步一遍
+function syncDynamicTargets() {
   ensureVinylObserver();
   ensureBackdropWatcher();
   updateBackdropCover();
+}
+
+function applyRenames() {
+  renameSidebarEntries();
+  renameSidebarGroup();
+  renamePageTabs();
+  renameCommunityPage();
+  renameUserCounts();
+  renameQueueSheet();
+  renameTimestamps();
+  renameSearchPage();
+  renameTableHeaders();
+  renameGeneric();
+  syncDynamicTargets();
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1146,7 +1165,7 @@ function renameItems() {
 // 所以这里**不自己造轮子**，只做三件事：
 //   1) 建一个 fixed canvas 当最底层
 //   2) 换歌时把封面丢给 setCover()
-//   3) 开关 / 全屏 / 后台时 pause、destroy
+//   3) 关掉开关时 destroy（全屏不暂停：背景就是这层 mesh，停了会变黑）
 // 封面用 512×512 的缩略图（几十 KB，反正会被糊掉）；必须是我们自己
 // new Image() + crossOrigin 的（CDN 有 ACAO: *），因为 amlbg 内部要
 // canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
@@ -1162,9 +1181,9 @@ let backdrop = null;
 let backdropCoverUrl = '';
 let backdropLum = 0.5; // 封面平均亮度（0..1）
 let backdropChroma = 0.4; // 封面平均彩度（0..1）：越"吵"的封面压得越多
-let backdropObserver = null;
-let backdropTargets = [];
-let backdropTimer = 0;
+let coverObserver = null;
+let coverTargets = [];
+let coverTimer = 0;
 let backdropKickTimer = 0;
 let backdropKickTries = 0;
 let backdropRun = 0;
@@ -1180,8 +1199,9 @@ function ensureBackdropHost() {
   return host;
 }
 
-function coverThumbUrl(src, size) {
-  const s = String(size || BACKDROP_COVER_SIZE);
+// 把封面 URL 换成固定尺寸的缩略图（背景会被糊掉，不需要原图）
+function coverThumbUrl(src) {
+  const s = String(BACKDROP_COVER_SIZE);
   if (/thumbnail=\d+y\d+/i.test(src)) return src.replace(/thumbnail=\d+y\d+/i, 'thumbnail=' + s + 'y' + s);
   return src + (src.indexOf('?') === -1 ? '?' : '&') + 'imageView=&thumbnail=' + s + 'y' + s;
 }
@@ -1235,7 +1255,8 @@ function clampNum(v, lo, hi) {
 
 // 自己的 Image + crossOrigin（amlbg 会读像素，必须是 CORS-clean 的图）；
 // 带超时，避免偶发情况下 decode 永远不回来把整条流程卡住。
-function loadCoverImage(src) {
+// 传进来的必须是最终 URL（已经过 coverThumbUrl）。
+function loadCoverImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -1247,19 +1268,25 @@ function loadCoverImage(src) {
     };
     img.onload = () => finish(resolve, img);
     img.onerror = () => finish(reject, new Error('cover load failed'));
-    img.src = coverThumbUrl(src);
+    img.src = url;
   });
 }
+
+// 正在加载的封面 URL：进度条的时/分/秒每秒都在变，applyRenames 每秒都会调进来，
+// 没有这个标记的话同一张封面会被反复重启（每次 ++backdropRun 都会作废上一次），
+// 网速慢时背景可能一直加载不完。
+let backdropLoadingUrl = '';
 
 async function updateBackdropCover() {
   if (!backdrop) return;
   const src = backdropCoverSrc();
   if (!src) return;
   const url = coverThumbUrl(src);
-  if (url === backdropCoverUrl) return;
+  if (url === backdropCoverUrl || url === backdropLoadingUrl) return;
+  backdropLoadingUrl = url;
   const run = ++backdropRun;
   try {
-    const img = await loadCoverImage(src);
+    const img = await loadCoverImage(url);
     // 中途又换歌了：丢掉这次结果，避免背景闪回上一首
     if (run !== backdropRun || !backdrop) return;
     backdropCoverUrl = url;
@@ -1270,6 +1297,8 @@ async function updateBackdropCover() {
     applyBackdropTuning();
   } catch (e) {
     // 加载失败不记住 URL，下次（换歌 / kick）还能重试
+  } finally {
+    if (backdropLoadingUrl === url) backdropLoadingUrl = '';
   }
 }
 
@@ -1281,11 +1310,12 @@ function amlbgCtor() {
   return typeof ctor === 'function' ? ctor : null;
 }
 
-// 两种场景两套颜色（用户要求反过来：全屏鲜艳、和封面拉开差距；普通页别这么鲜艳，要读字）：
-//   普通页 —— 低饱和（1.15）+ 正常亮度 + 压得比较狠：背景只是"氛围"，卡片和文字是主角；
-//   全屏   —— 高饱和（1.8）+ 略压暗 + 压得浅一档：浓、深、亮，跟（通常偏亮的）封面
-//             拉开明度差，封面才跳出来；但也不能浅到刺眼，实测红封面 0.42 太炸、0.55 刚好。
-// 两个 scrim 都跟着封面亮度动（lum 越大越压），避免淡封面糊成一片白、深封面糊成一片黑。
+// 两种场景两套颜色（用户要求「反过来」：全屏鲜艳、和封面拉开差距；普通页别这么鲜艳，要读字）：
+//   普通页 —— 低饱和（1.15）+ 正常亮度 + 压得比较狠：背景只是氛围，卡片和文字是主角；
+//             压暗量随封面亮度走（lum 越大越压），淡封面不会糊成一片白。
+//   全屏   —— 高饱和（1.9）+ 略提亮 + 几乎只看彩度：浓、亮，跟封面拉开明度差，封面才跳出来；
+//             彩度高（大红大紫）要多压（实测红封面 0.42 太炸、0.53 刚好），
+//             彩度低（黑白 / 白底封面）要少压（压到 0.6 就只剩一片中灰）。
 // 站点那层 25% 黑纱已经在全屏里摘掉了，所以 scrim 是唯一变量。
 function applyBackdropTuning() {
   if (!backdrop) return;
@@ -1354,14 +1384,15 @@ function stopBackdrop() {
     backdrop = null;
   }
   backdropCoverUrl = '';
-  if (backdropObserver) {
-    backdropObserver.disconnect();
-    backdropObserver = null;
+  backdropLoadingUrl = '';
+  if (coverObserver) {
+    coverObserver.disconnect();
+    coverObserver = null;
   }
-  backdropTargets = [];
-  if (backdropTimer) {
-    clearTimeout(backdropTimer);
-    backdropTimer = 0;
+  coverTargets = [];
+  if (coverTimer) {
+    clearTimeout(coverTimer);
+    coverTimer = 0;
   }
   if (backdropKickTimer) {
     clearTimeout(backdropKickTimer);
@@ -1372,24 +1403,27 @@ function stopBackdrop() {
 }
 
 // 换歌时封面是 <img src> 变化（不是 childList），单独盯这几个 img
+// 站点重渲染很频繁（每次导航、每次列表刷新），观察器只在「目标元素换成另一批」
+// 时才需要重建；这个判断两个观察器都要用，抽出来。
+function observerStale(observer, targets, els) {
+  return !observer || els.length !== targets.length || !els.every((el, i) => el === targets[i]);
+}
+
 function ensureBackdropWatcher() {
   const imgs = Array.prototype.slice.call(document.querySelectorAll(BACKDROP_COVER_SELECTOR));
-  const same =
-    backdropObserver && imgs.length === backdropTargets.length &&
-    imgs.every((el, i) => el === backdropTargets[i]);
-  if (same) return;
-  if (backdropObserver) backdropObserver.disconnect();
-  backdropObserver = null;
-  backdropTargets = imgs;
+  if (!observerStale(coverObserver, coverTargets, imgs)) return;
+  if (coverObserver) coverObserver.disconnect();
+  coverObserver = null;
+  coverTargets = imgs;
   if (!imgs.length) return;
-  backdropObserver = new MutationObserver(() => {
-    if (backdropTimer) return;
-    backdropTimer = window.setTimeout(() => {
-      backdropTimer = 0;
+  coverObserver = new MutationObserver(() => {
+    if (coverTimer) return;
+    coverTimer = window.setTimeout(() => {
+      coverTimer = 0;
       updateBackdropCover();
     }, 150);
   });
-  imgs.forEach((img) => backdropObserver.observe(img, { attributes: true, attributeFilter: ['src'] }));
+  imgs.forEach((img) => coverObserver.observe(img, { attributes: true, attributeFilter: ['src'] }));
 }
 
 // 首屏可能在我们挂好监听前就渲染完了（之后不再有 mutation），
@@ -1408,18 +1442,19 @@ function kickBackdrop() {
   backdropKickTimer = window.setTimeout(tick, 900);
 }
 
-// 全屏判定（封面可见 = 全屏）。全屏页现在也用同一套 amlbg mesh 当背景，
-// 所以这里只维护 <html> 的类 + 底栏度量，不再管背景图。
-let albumBgActive = false;
+// 全屏判定（封面可见 = 全屏）。全屏页和普通页共用同一套 amlbg mesh，
+// 所以这里只维护 <html> 上的类 + 底栏度量 + 背景配色档位。
+let vinylActive = false;
 let vinylObserver = null;
 let vinylTargets = [];
-const vinylVisible = new WeakMap();
+const vinylVisibleMap = new WeakMap();
 // 音乐封面 VinylCoverContainer / 播客（声音）封面 VoiceCoverContainer
 const COVER_SELECTOR = '[class*="VinylCoverContainer"], [class*="VoiceCoverContainer"]';
 
-function applyAlbumBgActive(active) {
-  if (active === albumBgActive) return;
-  albumBgActive = active;
+// 真正的状态切换（同步）。进全屏走它；退全屏走下面带延迟的 scheduleVinylActive。
+function applyVinylActive(active) {
+  if (active === vinylActive) return;
+  vinylActive = active;
   // 用我们自己维护的类驱动全屏底栏样式（站点会在 hover 退出按钮时摘掉 body.vinyl-mode）
   document.documentElement.classList.toggle('hush-vinyl-active', active);
   if (active) {
@@ -1437,19 +1472,19 @@ function applyAlbumBgActive(active) {
 //        IntersectionObserver 要等布局/交叉计算，慢好几帧，正是之前数字会停留一会儿的原因。
 //   退 —— 延迟 300ms 再收，避开进场/退场动画期间封面 0×0 的抖动，防止背景闪黑。
 let vinylOffTimer = 0;
-function setAlbumBgActive(active) {
+function scheduleVinylActive(active) {
   if (active) {
     if (vinylOffTimer) {
       clearTimeout(vinylOffTimer);
       vinylOffTimer = 0;
     }
-    applyAlbumBgActive(true);
+    applyVinylActive(true);
     return;
   }
-  if (!albumBgActive || vinylOffTimer) return;
+  if (!vinylActive || vinylOffTimer) return;
   vinylOffTimer = window.setTimeout(() => {
     vinylOffTimer = 0;
-    applyAlbumBgActive(false);
+    applyVinylActive(false);
   }, 300);
 }
 
@@ -1458,7 +1493,7 @@ let vinylModeObserver = null;
 function ensureVinylModeWatcher() {
   if (vinylModeObserver || !document.body) return;
   vinylModeObserver = new MutationObserver(() => {
-    if (document.body.classList.contains('vinyl-mode')) setAlbumBgActive(true);
+    if (document.body.classList.contains('vinyl-mode')) scheduleVinylActive(true);
   });
   vinylModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
@@ -1480,19 +1515,18 @@ function coverEls() {
 function ensureVinylObserver() {
   ensureVinylModeWatcher();
   const els = coverEls();
-  if (!els.length) return;
-  const same = vinylObserver && els.length === vinylTargets.length &&
-    els.every((el, i) => el === vinylTargets[i]);
-  if (same) return;
+  if (!observerStale(vinylObserver, vinylTargets, els)) return;
   if (vinylObserver) vinylObserver.disconnect();
+  vinylObserver = null;
   vinylTargets = els;
+  if (!els.length) return; // 不在全屏页：没有封面可观察
   vinylObserver = new IntersectionObserver((entries) => {
     entries.forEach((e) => {
-      vinylVisible.set(e.target, e.isIntersecting && e.boundingClientRect.width > 0);
+      vinylVisibleMap.set(e.target, e.isIntersecting && e.boundingClientRect.width > 0);
     });
     let any = false;
-    vinylTargets.forEach((el) => { if (vinylVisible.get(el)) any = true; });
-    setAlbumBgActive(any);
+    vinylTargets.forEach((el) => { if (vinylVisibleMap.get(el)) any = true; });
+    scheduleVinylActive(any);
   });
   els.forEach((el) => vinylObserver.observe(el));
 }
@@ -1508,13 +1542,14 @@ function stopVinylObserver() {
     vinylOffTimer = 0;
   }
   vinylTargets = [];
-  albumBgActive = false;
+  vinylActive = false;
   document.documentElement.classList.remove('hush-vinyl-active');
+  applyBackdropTuning(); // 配色从「全屏档」切回「普通页档」
 }
 
 // ─────────────────────────────────────────────────────────────
 // 鼠标热区：全屏底栏 / 普通底栏 / 侧边栏的「自动隐藏 + 靠近才出来」
-// 只切 <html> 上的 class，具体隐藏 / 过渡规则在 SIDEBAR_CSS。
+// 只切 <html> 上的 class，具体隐藏 / 过渡规则在 SKIN_CSS。
 //   .hush-vinyl-bar-show  全屏底栏控制键（视口底部 ~120px）
 //   .hush-bar-show        普通底栏（视口底部 ~96px）
 //   .hush-sidebar-show    侧边栏抽屉（左边缘 12px 热区；已展开时在侧栏范围内保持）
@@ -1621,7 +1656,7 @@ function exitVinylFullscreen() {
 // 底栏与全屏（纯享）底栏各有一套控制键，用的都是稳定标识，不是哈希类名：
 //   播放/暂停：button.play-pause-btn（站点自己的 id 是 #btn_pc_minibar_play，两套底栏共用）
 //   上一首 / 下一首：图标库类名 .cmd-icon-pre / .cmd-icon-next
-// 全屏时普通底栏被 SIDEBAR_CSS 隐藏，按 getBoundingClientRect 选当前真正在页面上的那套；
+// 全屏时普通底栏被 SKIN_CSS 隐藏，按 getBoundingClientRect 选当前真正在页面上的那套；
 // 焦点在输入框 / 可编辑区域时不劫持方向键（搜索框里要能移动光标）。
 // ─────────────────────────────────────────────────────────────
 const PLAYER_KEYS = {
@@ -1637,7 +1672,7 @@ const NEXT_SELECTOR = '[class*="DefaultBarWrapper"] .cmd-icon-next, [class*="Vin
 let playerKeydownHandler = null;
 
 function isLaidOut(el) {
-  if (!el || !el.getBoundingClientRect) return false;
+  if (!el) return false;
   const rect = el.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return false;
   return getComputedStyle(el).visibility !== 'hidden';
@@ -1699,14 +1734,15 @@ function stopKeyboard() {
   playerKeydownHandler = null;
 }
 
+// 站点是 SPA：任何 DOM 变化都节流 400ms 后重跑一次「改名 + 同步观察目标」
 function startRename() {
   if (renameObserver) return;
-  renameItems();
+  applyRenames();
   renameObserver = new MutationObserver(() => {
     if (renameTimer) return;
     renameTimer = window.setTimeout(() => {
       renameTimer = 0;
-      renameItems();
+      applyRenames();
     }, 400);
   });
   renameObserver.observe(document.documentElement, { childList: true, subtree: true });
@@ -1721,11 +1757,14 @@ function stopRename() {
     clearTimeout(renameTimer);
     renameTimer = 0;
   }
-  stopVinylObserver();
 }
 
+// 本次页面加载里皮肤是否已经挂上（关了再开、开了再关都靠这个判断该不该"恢复原样"）
+let skinOn = false;
+
 function enable() {
-  applyHidden();
+  skinOn = true;
+  applySkin();
   applyDarkTheme();
   startRename();
   startVinylBarWatcher();
@@ -1736,9 +1775,17 @@ function enable() {
 }
 
 function disable() {
-  removeHidden();
+  // 从没启用过（例如配置本来就是关的、preApply 也没跑）：什么都别动，
+  // 否则会把站点自己的配色（深色 / 红色主题）覆盖成我们的浅色 token。
+  if (!skinOn && !skinMounted() && !document.getElementById(THEME_STYLE_ID)) {
+    lsSet(MIRROR_KEY, '0');
+    return;
+  }
+  skinOn = false;
+  removeSkin();
   applyLightTheme();
   stopRename();
+  stopVinylObserver();
   stopVinylBarWatcher();
   stopKeyboard();
   stopBackdrop();
@@ -1765,23 +1812,23 @@ async function getConfig() {
   }
 })();
 
+// getConfig 是异步的：如果用户在它返回之前就点了 popup 的开关，
+// 那次的 enable/disable 不能被随后返回的旧配置覆盖，所以记一个标记。
+let toggledByUser = false;
+
 async function init() {
   const config = await getConfig();
-  if (config.enabled) {
-    enable();
-  } else {
-    disable();
-  }
+  if (toggledByUser) return;
+  if (config.enabled) enable();
+  else disable();
 }
 
-// 同步注册消息监听，避免 popup 在 getConfig 完成前点击时丢消息。
+// 同步注册消息监听：popup 在 getConfig 返回前点击也不会丢消息
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'updateConfig') {
-    if (request.enabled) {
-      enable();
-    } else {
-      disable();
-    }
+    toggledByUser = true;
+    if (request.enabled) enable();
+    else disable();
     sendResponse({ success: true });
   }
 });
