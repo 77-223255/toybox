@@ -319,7 +319,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - **`SKIN_CSS` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
   结果 `SKIN_CSS` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
   所有 `html.hush-vinyl-active` 规则失效）。改完用
-  `node -e` 量一下 `SKIN_CSS` 的长度（正常 ~19.7k，且里面不该有反引号）。
+  `node -e` 量一下 `SKIN_CSS` 的长度（正常 ~19.8k，且里面不该有反引号）。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
   这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
   6.6.0 起跑全分辨率（`renderScale 1`）+ 30fps，1440p 全屏 ≈2ms/帧 → 约 6% GPU，
