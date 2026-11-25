@@ -8,7 +8,8 @@
 //      再用 <style>!important 把 token 盖成 Apple Music 深色（色板见下面的常量）。
 //      全屏页会在容器上重定义整套 token，故 albumTokenResetCss() 再写一份到容器上。
 //   3) 侧栏三个栏目改英文名、去图标（JS；SPA 重渲染后由 MutationObserver 重跑）
-//   4) 全屏播放页：只留居中的静止封面；背景用「当前封面模糊放大」（Apple Music 式）；
+//   4) 整页背景 = 当前封面的模糊放大层（Apple Music 式环境色）：普通页和全屏页共用；
+//      全屏播放页只留居中的静止封面；
 //      左上角「退出全屏纯享」按钮直接隐藏
 //   5) 键盘控制：↓ 播放 / 暂停，← 上一首，→ 下一首（底栏与全屏底栏通用）；
 //      全屏时 Esc 退出全屏（代点那个被隐藏的按钮）
@@ -30,7 +31,8 @@ const ACCENT_BRIGHT = '250, 45, 72'; // #fa2d48
 const ACCENT_FILL = '250, 45, 72'; // #fa2d48
 const ACCENT_FILL_DEEP = '200, 30, 55'; // #c81e37
 const ACCENT_TEXT_ON_FILL = '#ffffff'; // 红底上用白字
-const SIDEBAR_BG = '#1c1c1e'; // 侧边栏：Apple Music 近黑面
+// 侧边栏是悬浮抽屉，会盖在内容（歌单封面等）上面，底不能太透，否则文字看不清
+const SIDEBAR_TRANSLUCENT = 'rgba(17, 17, 19, 0.94)';
 
 const SIDEBAR_CSS = `
   /* ══════════════════════════════════════════════════════════════
@@ -69,9 +71,14 @@ const SIDEBAR_CSS = `
     min-height: 0 !important;
   }
 
-  /* ── 侧边栏：Apple Music 近黑底 ── */
+  /* ── 侧边栏：近黑底 + 磨砂（它是覆盖在内容上的抽屉，见下面「悬浮抽屉」那段） ── */
+  html body #contentContainer {
+    background: ${SIDEBAR_TRANSLUCENT} !important;
+    backdrop-filter: blur(30px) saturate(1.15);
+    -webkit-backdrop-filter: blur(30px) saturate(1.15);
+  }
   [class*="LeftScrollContainer"] {
-    background: ${SIDEBAR_BG} !important;
+    background: transparent !important;
   }
   /* 三个栏目：去掉前面的图标；「喜欢」后面那个心形装饰也去掉 */
   #community [class*="IconWrapper"],
@@ -88,9 +95,33 @@ const SIDEBAR_CSS = `
     font-weight: 600 !important;
   }
 
-  /* ── 普通详情页背景压黑（全屏页的 CoverBackgroundContainer 内联渐变不碰） ── */
-  [class*="StyledBackground"] {
+  /* ── 普通页面：整页背景 = 当前封面放大模糊（Apple Music 式环境色），不再是黑灰底 ──
+     - body 自身背景透明，封面画在 body::before 固定层上（z-index:-1 → 内容之下），
+       封面 URL 由 JS 写进 --hush-album-cover（普通页 / 全屏页共用同一张）；
+     - 压一层暗色渐变 + 饱和，保证白字可读；图片本身是模糊的静态层，不耗性能；
+     - 页面自己的黑底（StyledBackground）和专辑页的内联渐变都让开，露出这层；
+     - 全屏页另有自己的不透明背景（见下面 CoverBackgroundContainer 那一段）。── */
+  html {
     background: ${BG_BASE} !important;
+  }
+  html body {
+    background: transparent !important;
+  }
+  html body::before {
+    content: "";
+    position: fixed;
+    inset: -10%;
+    z-index: -1;
+    background-image: linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.72)), var(--hush-album-cover, none);
+    background-size: cover;
+    background-position: center;
+    filter: blur(45px) saturate(1.5);
+    pointer-events: none;
+  }
+  html:not(.hush-vinyl-active) body [class*="StyledBackground"],
+  html:not(.hush-vinyl-active) body [class*="CoverBackgroundContainer"] {
+    background: transparent !important;
+    background-image: none !important;
   }
 
   /* ── 搜索框：深色底 + 反白字（站点默认透明底 + 粉紫渐变环） ── */
@@ -250,17 +281,21 @@ const SIDEBAR_CSS = `
     display: none !important;
   }
 
-  /* ── 进度条 / 音量条：轨道浅灰、已播强调色、滑块白 ── */
-  html body [class*="StyledSliderContainer"]::before {
+  /* ── 进度条 / 音量条：轨道浅灰、已播强调色、滑块白 ──
+     全屏底栏的滑块是 .slider-vinyl（另一套）：站点自己在它上面内联写
+     --track-color: linear-gradient(90deg, rgba(专辑色,0.1), 专辑色)，颜色随封面走。
+     用户要全屏进度条保持这个「默认效果」，所以这里用 :not(.slider-vinyl) 排除掉它，
+     普通底栏 / 音量条（.slider-default）才用固定强调色。 */
+  html body [class*="StyledSliderContainer"]:not(.slider-vinyl)::before {
     background: rgba(255, 255, 255, 0.3) !important;
   }
-  html body [class*="StyledSliderContainer"] .cache {
+  html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .cache {
     background: rgba(255, 255, 255, 0.15) !important;
   }
-  html body [class*="StyledSliderContainer"] .track {
+  html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .track {
     background: ${ACCENT_HEX} !important;
   }
-  html body [class*="StyledSliderContainer"] .thumb {
+  html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .thumb {
     background: #ffffff !important;
   }
 
@@ -412,12 +447,16 @@ const SIDEBAR_CSS = `
      所以 blur 绝不能加在它身上（会把封面一起糊掉）。
      做法：容器本身不透明黑底（盖住普通页）；模糊只加在 ::before 伪元素上，
      伪元素 z-index:-1 → 位于「容器背景之上、内容之下」，封面保持清晰。
-     封面 URL 由 JS 写进 --hush-album-cover。 */
+     封面 URL 由 JS 写进 --hush-album-cover。
+     全部用 html.hush-vinyl-active 限定：普通页里这个容器只是页面背景，
+     透明后由 body::before 的整页封面模糊层接管（见上面「普通页面」那段）。 */
   [class*="CoverBackgroundContainer"] {
-    background: ${BG_BASE} !important;
     isolation: isolate;
   }
-  [class*="CoverBackgroundContainer"]::before {
+  html.hush-vinyl-active [class*="CoverBackgroundContainer"] {
+    background: ${BG_BASE} !important;
+  }
+  html.hush-vinyl-active [class*="CoverBackgroundContainer"]::before {
     content: "";
     position: absolute;
     inset: -12%;
@@ -428,7 +467,7 @@ const SIDEBAR_CSS = `
     filter: blur(60px) saturate(1.5);
     pointer-events: none;
   }
-  [class*="CoverBackgroundContainer"]::after {
+  html.hush-vinyl-active [class*="CoverBackgroundContainer"]::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -479,6 +518,76 @@ const SIDEBAR_CSS = `
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] {
     opacity: 1 !important;
     visibility: visible !important;
+  }
+
+  /* ── 侧边栏：悬浮抽屉（布局里不占位，内容始终满宽）──
+     站点把侧栏放在一个 204px 的 flex 占位容器里（#contentContainer 绝对定位 +
+     normalResizeHandler 占位）。这里把占位收成 0，侧栏改 fixed 当覆盖层：
+     平时滑出屏幕，鼠标靠近左边缘（或已在侧栏上）才滑回。
+     html 上的 .hush-sidebar-show 由 JS 的 mousemove（rAF 节流）维护。
+     全屏时一律收起（全屏页 z-index 1000，本来就盖住它，这里只是保险）。 */
+  html body div:has(> #contentContainer) {
+    width: 0 !important;
+    min-width: 0 !important;
+    background: transparent !important;
+  }
+  html body [class*="normalResizeHandler"] {
+    display: none !important;
+  }
+  html body #contentContainer {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    width: 202px !important;
+    height: 100vh !important;
+    z-index: 900 !important;
+    transition: transform 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) !important;
+  }
+  html:not(.hush-sidebar-show) body #contentContainer,
+  html.hush-vinyl-active body #contentContainer {
+    transform: translateX(-104%) !important;
+  }
+  html.hush-sidebar-show:not(.hush-vinyl-active) body #contentContainer {
+    box-shadow: 18px 0 44px rgba(0, 0, 0, 0.5) !important;
+  }
+
+  /* ── 普通底栏：自动收起，鼠标靠近视口底部才滑出（与全屏底栏同一个热区逻辑）──
+     用 translate 而不是 display，免得站点重新排版；收起时让开点击。
+     拖动进度条（鼠标按下）期间不要收起。html 上的 .hush-bar-show 由 JS 维护。 */
+  html body footer [class*="DefaultBarWrapper"] {
+    transition: transform 0.3s ease, opacity 0.3s ease !important;
+  }
+  html:not(.hush-bar-show) body footer [class*="DefaultBarWrapper"] {
+    transform: translateY(110%) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* ── 顶栏（返回箭头 + 搜索框）：脱离布局、悬浮在内容上，平时收起，
+     鼠标靠近视口顶部才滑出（与侧边栏 / 底栏同一个热区逻辑）。
+     改成 fixed 后站点原本给它的 72px 高度让给内容（flex 列里 flex:1 的滚动区自动撑高），
+     所以收起时不只视觉上没了，布局也真的往上移。 */
+  html body div:has(> [class*="HeaderRow"]) {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    z-index: 998 !important;
+    transition: transform 0.3s ease, opacity 0.3s ease !important;
+  }
+  html:not(.hush-header-show) body div:has(> [class*="HeaderRow"]),
+  html.hush-vinyl-active body div:has(> [class*="HeaderRow"]) {
+    transform: translateY(-100%) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+
+  /* ── 歌单 / 专辑页下拉时顶部浮出的「粘性操作条」（标题 + 播放 / ... 按钮）：隐藏 ──
+     页头本身照旧，不滚的时候就在原位；这条只是滚下去后复制的一份。 */
+  html body [class*="StickyOper"] {
+    display: none !important;
   }
 
   /* ── 全屏顶栏（左上角「退出全屏纯享」按钮）：直接隐藏，不再随鼠标滑出 ──
@@ -1030,11 +1139,13 @@ function renameItems() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 全屏背景：Apple Music 式「模糊封面」
-// 把当前封面的 URL 写进 --hush-album-cover 变量，CSS 侧用站点自己的
-// CoverBackgroundContainer 当背景（不透明，不会露出普通页/侧边栏）。
+// 整页背景：当前封面的模糊放大层（全屏页和普通页共用同一张）
+// 把当前封面的 URL 写进 --hush-album-cover：普通页用它画 body::before 的整页底，
+// 全屏页用它画 CoverBackgroundContainer 的模糊背景。
 // ─────────────────────────────────────────────────────────────
 const ALBUM_BG_VAR = '--hush-album-cover';
+// 底栏小封面：普通页里全屏封面容器是 0×0 / 占位图，只有这里永远是当前歌的封面
+const BAR_COVER_SELECTOR = '[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img';
 let albumBgUrl = '';
 let albumBgActive = false;
 let vinylObserver = null;
@@ -1049,24 +1160,51 @@ function clearAlbumBg() {
   document.documentElement.style.removeProperty(ALBUM_BG_VAR);
 }
 
-// 只有全屏封面可见时才写背景；换歌时由 renameItems 再触发一次更新。
-function updateAlbumBg() {
-  if (!albumBgActive) {
-    clearAlbumBg();
-    return;
-  }
-  const cover = coverEls().find((el) => el.getBoundingClientRect().width > 0);
-  if (!cover) {
-    clearAlbumBg();
-    return;
-  }
-  // 按封面类型分别取图：逗号选择器列表是按“文档顺序”取第一个匹配，
-  // 音乐封面里黑胶盘图的 <img> 会排在专辑封面 <img> 前面，不能用列表 / 裸 img 兜底。
+// 占位图（data: 内联图 / 站点 blank 占位）不能当背景
+function isPlaceholderCover(src) {
+  return !src || src.indexOf('data:') === 0 || src.indexOf('trackBlank') !== -1;
+}
+
+// 缩略图 URL（…&thumbnail=40y40…）让 CDN 给一张大图：模糊后看不出细节，但颜色才够
+function upscaleCoverUrl(src) {
+  return src.replace(/thumbnail=\d+y\d+/i, 'thumbnail=1080y1080');
+}
+
+// 按封面类型分别取图：逗号选择器列表是按“文档顺序”取第一个匹配，
+// 音乐封面里黑胶盘图的 <img> 会排在专辑封面 <img> 前面，不能用列表 / 裸 img 兜底。
+function coverImgSrc(cover) {
   const isVoice = cover.matches('[class*="VoiceCoverContainer"]');
   const img = isVoice
     ? (cover.querySelector('.cover img') || cover.querySelector('img'))
     : cover.querySelector('[class*="CenterImg"][class*="Cover"] img');
-  const src = img && (img.currentSrc || img.src);
+  return (img && (img.currentSrc || img.src)) || '';
+}
+
+// 当前歌的封面：普通页 / 全屏页都要，所以不再按「是否全屏」决定写不写
+function currentTrackCover() {
+  const covers = coverEls();
+  // 全屏时封面可见且是原图，优先用它
+  for (let i = 0; i < covers.length; i++) {
+    if (covers[i].getBoundingClientRect().width > 0) {
+      const src = coverImgSrc(covers[i]);
+      if (!isPlaceholderCover(src)) return src;
+    }
+  }
+  // 普通页：底栏小封面（40×40 缩略图）→ 换成 CDN 大图
+  const mini = document.querySelector(BAR_COVER_SELECTOR);
+  const miniSrc = mini && (mini.currentSrc || mini.src);
+  if (!isPlaceholderCover(miniSrc)) return upscaleCoverUrl(miniSrc);
+  // 最后兜底：隐藏的全屏封面里如果已经是真图
+  for (let i = 0; i < covers.length; i++) {
+    const src = coverImgSrc(covers[i]);
+    if (!isPlaceholderCover(src)) return src;
+  }
+  return '';
+}
+
+// 换歌时由 renameItems 再触发一次更新（与全屏与否无关）
+function updateAlbumBg() {
+  const src = currentTrackCover();
   if (!src) {
     clearAlbumBg();
     return;
@@ -1083,12 +1221,12 @@ function setAlbumBgActive(active) {
   // 用我们自己维护的类驱动全屏底栏样式（站点会在 hover 退出按钮时摘掉 body.vinyl-mode）
   document.documentElement.classList.toggle('hush-vinyl-active', active);
   if (active) {
-    updateAlbumBg();
     updateVinylBarMetrics();
   } else {
-    clearAlbumBg();
-    hideVinylBar();
+    hideHoverChrome();
   }
+  // 普通页也保留封面背景，退出全屏时不要清掉
+  updateAlbumBg();
 }
 
 // 用 IntersectionObserver 判断全屏封面是否可见：全屏播放器在普通页常驻但 0×0，
@@ -1128,11 +1266,22 @@ function stopVinylObserver() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 全屏底栏：平时隐藏控制键、只留进度条；鼠标靠近视口底部时滑出
-// （具体隐藏/过渡规则在 SIDEBAR_CSS，这里只负责切 <html> 上的 class）
+// 鼠标热区：全屏底栏 / 普通底栏 / 侧边栏的「自动隐藏 + 靠近才出来」
+// 只切 <html> 上的 class，具体隐藏 / 过渡规则在 SIDEBAR_CSS。
+//   .hush-vinyl-bar-show  全屏底栏控制键（视口底部 ~120px）
+//   .hush-bar-show        普通底栏（视口底部 ~96px）
+//   .hush-sidebar-show    侧边栏抽屉（左边缘 12px 热区；已展开时在侧栏范围内保持）
 // ─────────────────────────────────────────────────────────────
 const VINYL_BAR_CLASS = 'hush-vinyl-bar-show';
-const VINYL_BAR_ZONE = 120; // px：视口底部多高算「靠近」
+const VINYL_BAR_ZONE = 120; // px：视口底部多高算「靠近」（全屏底栏）
+const BAR_CLASS = 'hush-bar-show';
+const BAR_ZONE = 96; // px：视口底部多高算「靠近」（普通底栏）
+const SIDEBAR_CLASS = 'hush-sidebar-show';
+const SIDEBAR_EDGE = 12; // px：左边缘唤出热区宽度
+const SIDEBAR_HOLD = 210; // px：展开后鼠标在这个宽度内不收起（侧栏 202 + 阴影）
+const HEADER_CLASS = 'hush-header-show';
+const HEADER_EDGE = 12; // px：顶部唤出热区高度
+const HEADER_HOLD = 80; // px：展开后鼠标在这个高度内不收起（顶栏 72）
 let vinylBarMoveHandler = null;
 let vinylBarRaf = 0;
 
@@ -1144,12 +1293,13 @@ function updateVinylBarMetrics() {
   if (h > 0) document.documentElement.style.setProperty('--hush-vinyl-bar-h', h + 'px');
 }
 
-function hideVinylBar() {
+// 鼠标离开窗口：全部收起
+function hideHoverChrome() {
   if (vinylBarRaf) {
     cancelAnimationFrame(vinylBarRaf);
     vinylBarRaf = 0;
   }
-  document.documentElement.classList.remove(VINYL_BAR_CLASS);
+  document.documentElement.classList.remove(VINYL_BAR_CLASS, BAR_CLASS, SIDEBAR_CLASS, HEADER_CLASS);
 }
 
 function startVinylBarWatcher() {
@@ -1159,23 +1309,40 @@ function startVinylBarWatcher() {
     if (vinylBarRaf) return;
     vinylBarRaf = requestAnimationFrame(() => {
       vinylBarRaf = 0;
-      const show = e.clientY >= window.innerHeight - VINYL_BAR_ZONE;
-      document.documentElement.classList.toggle(VINYL_BAR_CLASS, show);
+      const html = document.documentElement;
+      const vinyl = html.classList.contains('hush-vinyl-active');
+      // 全屏底栏
+      html.classList.toggle(VINYL_BAR_CLASS, e.clientY >= window.innerHeight - VINYL_BAR_ZONE);
+      // 普通底栏：全屏时不用（全屏底栏有自己的）；拖动进度条时不要收起来
+      const nearBar = e.clientY >= window.innerHeight - BAR_ZONE || e.buttons !== 0;
+      html.classList.toggle(BAR_CLASS, !vinyl && nearBar);
+      // 侧边栏：已展开时只要鼠标还在侧栏范围内就不收，避免手一抖就闪掉
+      const sidebarOpen = html.classList.contains(SIDEBAR_CLASS);
+      const nearSidebar = e.clientX <= (sidebarOpen ? SIDEBAR_HOLD : SIDEBAR_EDGE);
+      html.classList.toggle(SIDEBAR_CLASS, !vinyl && nearSidebar);
+      // 顶栏：已展开时只要鼠标还在顶栏高度内就不收；在搜索框里打字时别收走
+      const headerOpen = html.classList.contains(HEADER_CLASS);
+      const nearHeader = e.clientY <= (headerOpen ? HEADER_HOLD : HEADER_EDGE);
+      const typing = !!(document.activeElement && document.activeElement.closest &&
+        document.activeElement.closest('[class*="HeaderRow"]'));
+      // 侧边栏展开时顶栏让位（左上角同时够到两者时只出侧边栏，不然返回键/搜索框会压在栏目名上）
+      const showHeader = html.classList.contains(SIDEBAR_CLASS) ? !!typing : (nearHeader || typing);
+      html.classList.toggle(HEADER_CLASS, !vinyl && showHeader);
     });
   };
   document.addEventListener('mousemove', vinylBarMoveHandler, { passive: true });
-  document.documentElement.addEventListener('mouseleave', hideVinylBar);
+  document.documentElement.addEventListener('mouseleave', hideHoverChrome);
   window.addEventListener('resize', updateVinylBarMetrics, { passive: true });
 }
 
 function stopVinylBarWatcher() {
   if (vinylBarMoveHandler) {
     document.removeEventListener('mousemove', vinylBarMoveHandler);
-    document.documentElement.removeEventListener('mouseleave', hideVinylBar);
+    document.documentElement.removeEventListener('mouseleave', hideHoverChrome);
     window.removeEventListener('resize', updateVinylBarMetrics);
     vinylBarMoveHandler = null;
   }
-  hideVinylBar();
+  hideHoverChrome();
 }
 
 // ─────────────────────────────────────────────────────────────

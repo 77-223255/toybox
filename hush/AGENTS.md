@@ -134,9 +134,8 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - 专辑 / 歌单详情页的背景是 **JS 内联**写上去的
   `linear-gradient(180deg, 封面主色… )`（组件名 `CoverBackgroundContainer` /
   `StyledBackground`，哈希会变所以用 `[class*="…"]`），token 无法覆盖。
-  `SIDEBAR_CSS` 里直接 `background:${BG_BASE} !important` 盖掉；
-  否则滚动时固定头部遮罩（用 `--colorBackground`）与渐变背景不一致，
-  看起来像页面错位/畸形；
+  现在这两种容器在**非全屏**下都设成 `background: transparent`，让位给整页封面模糊层
+  （见下面「整页背景 / 自动隐藏的 chrome」），全屏时才用不透明的 `BG_BASE`；
 - 运行时点按钮切换：注入/移除那个深灰 `<style>`，立即生效、无需刷新；
 - 关闭时：移除深灰 `<style>` 与字体/按钮样式，并把 80 个浅色 token 作为**行内**样式写回
   （顶掉站点挂载时写的深色行内值），`currentTheme` 置回 `light`；
@@ -213,15 +212,18 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   （封面在它里面），**blur 不能加它身上**（会把封面一起糊）；改为：容器 `background:#000`
   + `isolation:isolate`，模糊放 `::before`（`filter:blur(60px) saturate(1.5)`，
   `z-index:-1` → 位于容器底与内容之间），`::after` 只留淡暗角。
+  这几条全部用 `html.hush-vinyl-active` 限定：非全屏时这个容器只是普通页面背景，
+  要透明（`StyledBackground` 同理）。
 - 封面 URL 由 JS 写进 `--hush-album-cover`；**用 `IntersectionObserver` 判断全屏可见性**
   （播放器在普通页常驻但 `0×0`），换歌时由 `renameItems` 更新。**背景是静态的**（不做
-  动画，省电）。
+  动画，省电）。普通页也要这张图，所以 `updateAlbumBg()` 不再看是否全屏，见下一节。
 
 **全屏底栏自动隐藏**（`startVinylBarWatcher` + `SIDEBAR_CSS` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，
   一摘掉旧规则就全失效，底栏于是被“唤醒”）：
   - `hush-vinyl-active`：由 `setAlbumBgActive`（封面可见 = 全屏）维护；
   - `hush-vinyl-bar-show`：`mousemove`（rAF 节流）判断 `clientY >= innerHeight - 120`。
+    （同一个 handler 还管普通底栏 / 侧边栏 / 顶栏，见「整页背景 / 自动隐藏的 chrome」。）
 - 隐藏态：`VinylPageBarWrapper` 的 `.side` / `.middle button` /
   `.middle > div:not(:has([class*="Slider"]))` / `.right-side` 透明下移 + 背景透明；
   进度条 `StyledSliderContainer` 是底栏的**兄弟节点**（同在 `RowGap` 里），用
@@ -243,6 +245,65 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   不影响 `click()` 触发 React 监听）；拿不到按钮就退而点底栏小封面
   `[class*="vinylImgCls"]`（站点自带的切换入口）。别当成“多余”删了。
 - 开关关掉时 `stopVinylBarWatcher()` / `stopVinylObserver()` 移除监听与 `<html>` 上的 class。
+
+## 整页背景 / 自动隐藏的 chrome（v6.3.0）
+
+用户要的是 Apple Music 那种「背景是封面、chrome 平时躲起来」的观感。四块：
+
+**整页背景 = 当前封面的放大模糊层**
+- JS：`updateAlbumBg()`（名字是老名字，现在与全屏无关）始终维护
+  `<html>` 上的 `--hush-album-cover`，由 `renameItems` 在 DOM 变动后触发。
+  取图顺序见 `currentTrackCover()`：① 可见的全屏封面（原图）② 底栏小封面
+  `[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img`（40×40 缩略图，用
+  `upscaleCoverUrl()` 把 `thumbnail=40y40` 改成 `1080y1080` 让 CDN 给大图）
+  ③ 隐藏的全屏封面里的真图。`data:` / `trackBlank` 是占位图，必须过滤
+  （`isPlaceholderCover()`）。
+- CSS：`html { background: #000 }` + `html body { background: transparent }`，
+  封面画在 `html body::before`（`position:fixed; inset:-10%; z-index:-1`，
+  `filter: blur(45px) saturate(1.5)` + 0.55→0.72 的暗色渐变蒙版）。
+  `z-index:-1` 让它位于 html 底色之上、所有内容之下；**不要**把这个层写在 `body`
+  自己的 background 上（那样没法 blur），也不要给 `body` 设不透明底色。
+- 侧边栏 `#contentContainer` 是半透明近黑（`SIDEBAR_TRANSLUCENT`）+ `backdrop-filter`，
+  让背景透出来；`[class*="LeftScrollContainer"]` 设成透明，免得两层叠加。
+
+**侧边栏 = 悬浮抽屉**（`hush-sidebar-show`）
+- 站点布局：`#contentContainer`（202px，绝对定位）套在一个
+  `div:has(> #contentContainer)`（204px，宽度来自内联 CSS 变量）里，
+  旁边还有个 204px 的 `[class*="normalResizeHandler"]` 占位。**只把占位 display:none
+  不够**，内容不会变宽 —— 必须把那个父容器 `width:0 !important`（用 `:has()` 选，
+  不要用哈希类名）。父容器 0 宽后 `flex:1` 的 `RightContainer` 自然满宽。
+- `#contentContainer` 改 `position:fixed` 当抽屉：`translateX(-104%)` 收起、
+  `translateX(0)` 滑出，`z-index:900`，磨砂近黑底 + 右侧阴影。
+- 因为是覆盖层，底色不能太透（会盖在歌单封面/文字上），用 0.94 左右 + blur。
+
+**顶栏（返回 + 搜索）= 悬浮条**（`hush-header-show`）
+- 结构：`div:has(> [class*="HeaderRow"])`，高 72px，是 `RightContainer`（flex column）
+  的第一个 flex item，下面是 `flex:1` 的滚动区。把它改 `position:fixed` 后滚动区自动
+  撑满全高 —— 收起时**布局真的上移**（不是只视觉隐藏），这点用户明确要求过。
+- 收起态 `translateY(-100%)`；在搜索框里打字时强制显示
+  （`document.activeElement.closest('[class*="HeaderRow"]')`）。
+- 侧边栏展开时顶栏让位，否则左上角的返回键/搜索框会压在侧栏栏目名上。
+
+**普通底栏 = 自动收起**（`hush-bar-show`）
+- `footer [class*="DefaultBarWrapper"]` 收起态 `translateY(110%) + opacity:0 +
+  pointer-events:none`；`footer` 本身是 `position:fixed`，所以不占布局。
+- 拖动进度条期间（`e.buttons !== 0`）不要收起。
+
+**歌单 / 专辑页的「粘性操作条」**：滚下去时站点会 `position:fixed` 浮出一条
+`[class*="StickyOper"]`（标题 + 播放 / ... ），用户不要 —— `display:none` 整条藏掉。
+页头本身（不滚动时的标题）照旧保留，**别把 HeaderRow 一起藏了**。
+
+热区常量都在 `netease.js` 的 `startVinylBarWatcher()` 附近：`SIDEBAR_EDGE=12` /
+`SIDEBAR_HOLD=210` / `HEADER_EDGE=12` / `HEADER_HOLD=80` / `BAR_ZONE=96` /
+`VINYL_BAR_ZONE=120`。默认全部收起（CSS 用 `html:not(.xxx)`），鼠标离开窗口
+（`mouseleave`）时 `hideHoverChrome()` 全收起。全屏（`hush-vinyl-active`）时侧栏 / 顶栏 /
+普通底栏都不参与。
+
+**全屏进度条颜色 = 站点默认**：全屏底栏的滑块是 `.slider-vinyl`，站点在它上面内联写
+`--track-color: linear-gradient(90deg, rgba(专辑色,.1), 专辑色)`。所以
+`SIDEBAR_CSS` 里那组「轨道浅灰 / 已播强调色 / 滑块白」的规则都用
+`:not(.slider-vinyl)` 排除掉全屏滑块，否则会被压成固定的 Apple 红。
+普通底栏 / 音量条（`.slider-default`）仍然是强调色。
 
 ## 网易云：键盘控制（`src/netease.js`）
 
