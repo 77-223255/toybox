@@ -1,44 +1,26 @@
 {
-  "manifest_version": 3,
-  "name": "Hush",
-  "version": "6.6.5",
-  "description": "Hush — quiet the noise: declutter the Netease Music WebPlayer with an Apple Music dark theme and arrow-key playback control, and give Hacker News a dark theme with larger type.",
-  "permissions": [
-    "activeTab",
-    "storage"
-  ],
-  "content_scripts": [
-    {
-      "matches": [
-        "*://music.163.com/*"
-      ],
-      "js": [
-        "vendor/amlbg.js",
-        "netease/theme.js",
-        "netease/ui.js",
-        "netease/backdrop.js",
-        "netease/player.js",
-        "netease/boot.js"
-      ],
+   "action": {
+      "default_icon": "icons/icon48.png",
+      "default_popup": "popup.html"
+   },
+   "content_scripts": [ {
+      "js": [ "vendor/amlbg.js", "netease/theme.js", "netease/ui.js", "netease/backdrop.js", "netease/player.js", "netease/boot.js" ],
+      "matches": [ "*://music.163.com/*" ],
       "run_at": "document_start"
-    },
-    {
-      "matches": [
-        "*://news.ycombinator.com/*"
-      ],
-      "js": [
-        "hn.js"
-      ],
+   }, {
+      "js": [ "hn.js" ],
+      "matches": [ "*://news.ycombinator.com/*" ],
       "run_at": "document_start"
-    }
-  ],
-  "action": {
-    "default_popup": "popup.html",
-    "default_icon": "icons/icon48.png"
-  },
-  "icons": {
-    "16": "icons/icon16.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
-  }
+   } ],
+   "description": "Hush — quiet the noise: declutter the Netease Music WebPlayer with an Apple Music dark theme and arrow-key playback control, and give Hacker News a dark theme with larger type.",
+   "icons": {
+      "128": "icons/icon128.png",
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0g7f0xJzYZ38c6zcjsMjlMXEw5wros2W3S5Y3QaCbcabaztgxo4yYJWPbY34Yu89JP70VclgET9aVC4G6rUtUB6RMF2DjlUiEDcEDD6g5sdbYUz/9tH65IcWfy1YCEkfroC23lE3Z1HxrD5bWiMmFoF8WkXkm1RWI8r0r4GCfu4ZjkRx/f5BpdP1bcrra92PxTgG9OSgYuKqFhYeDCJ8mWnuu3COmNqkiCqjQZN0fP6UkaIFDNWyEmKt284BZwmvLW2LtBMtjAiDqcIQ3svvRJMIKaEBGHi3yiryyzcZJJ6Aht0riGgkZI/xAoxgSXGDO8HP71hGuFYO3fCsSa6XvwIDAQAB",
+   "manifest_version": 3,
+   "name": "Hush",
+   "permissions": [ "activeTab", "storage" ],
+   "version": "7.1.0"
 }

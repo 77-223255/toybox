@@ -45,7 +45,7 @@ src/netease/boot.js      网易云：入口，开关、生命周期、SPA 变更
 src/hn.js                Hacker News：注入深色主题 + 调大字号（保留品牌橙）
 src/popup.html / popup.js  弹窗：上下两个无文字 ON/OFF 磁贴，撑满 popup、中间 1px 细线分割
                          （红=网易云，橙=HN）；加站点就往 body 里追加一个 .tile
-src/manifest.json        MV3（version 6.6.5）；两个 content_scripts：
+src/manifest.json        MV3（version 7.1.0）；两个 content_scripts：
                          music.163.com → vendor/amlbg.js + netease/{theme,ui,backdrop,player,boot}.js
                          （同一个 isolated world，按顺序加载、共享全局作用域），
                          news.ycombinator.com → hn.js；
@@ -118,7 +118,11 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 3. **中文 title 属性**：`[title="消息中心"] [title="设置"] [title="换肤"]`
 4. **前缀属性选择器**：`div[class^="Bar_"]` 匹配右上角账户条
    （哈希会变，但 `Bar_` 前缀一般不变）
-5. **搜索框**：`.searchbox` 是未混淆类名（在顶部栏 / 内容区均有）。它的默认样式是
+5. **列表行首的播放键**：`div.tr > .td-num > div.styledIndexCellCls > button.play-btn`
+是站点原生按钮（`cmd-button-surface-pri` + `.play-btn`），我们只把它的圆底去掉、留三角；
+**不要**删掉 `td-num` 限定，否则底栏那颗主播放键也会被去圆。
+
+**搜索框**：`.searchbox` 是未混淆类名（在顶部栏 / 内容区均有）。它的默认样式是
    `background-color:transparent` + 粉紫渐变 `::after` 描边环（`--s14tpfr6-1/7`）。
    深灰主题下要强制深灰底、去掉渐变、加中性描边，用 `SKIN_CSS` 里的
    `html body .searchbox.searchbox{...!important}`（重复类名提高优先级，压过
@@ -302,6 +306,45 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   不影响 `click()` 触发 React 监听）；拿不到按钮就退而点底栏小封面
   `[class*="vinylImgCls"]`（站点自带的切换入口）。别当成“多余”删了。
 - 开关关掉时 `stopVinylBarWatcher()` / `stopVinylObserver()` 移除监听与 `<html>` 上的 class。
+
+## 材质 / 动效约定（v7.x，改观感先看这一节）
+
+用户对「质感」的要求是**全站一套参数**，所以 `theme.js` 顶部定义了一组常量 + 一个生成器，
+所有玻璃面都只用它们，**规则里不要再手抄数值**（历史上就是因为手抄出现了 14/16/20px 三种模糊、
+0.42/0.55/0.58/0.66 四种浓度）：
+
+- `GLASS_FILL` / `GLASS_BLUR` / `GLASS_EDGE_COLOR` / `GLASS_EDGE` / `GLASS_ELEVATION` /
+  `GLASS_SHADOW_LEFT`：底色、模糊、边线色、边线、浮层阴影、左侧抽屉阴影。
+- `glassRule(selectors, extra)`：玻璃声明块生成器。组件只报选择器，特殊需求（只要上边线、
+  抽屉方向阴影、圆角）走 `extra`。**加新玻璃面就用它**，别复制五段声明。
+- `SURFACE_SOFT`（`rgba(255,255,255,.12)`）：侧栏选中胶囊 / 主播放键底色共用。
+- `TRACK_COLOR`（`var(--hush-track-color, #fa2d48)`）：**强调色 = 当前封面色**。
+  进度条、爱心（已喜欢 + 未喜欢）、正在播放的指示图标、音量条、浮层里的 `cmd-slider` 全用它。
+- `DRAWER_TIME` / `DRAWER_EASE` / `DRAWER_MOTION`：侧栏 / 普通底栏 / 顶栏三条抽屉的动效。
+  **右侧播放列表不在此列**（见下）。
+- 全屏相关的 `hush-vinyl-*` 规则一律**不用**玻璃（用户明确要求全屏底栏无玻璃/无模糊）。
+
+**右侧播放列表（`cmd-sidesheet`）= 站点原生呈现**：位置、圆角、180ms 滑入/滑出、投影全交还站点，
+我们只把 `.cmd-sidesheet-inner` 换成玻璃（`#page_pc_playlist` 上那层行内 `background` 压成透明）。
+**不要**再加「鼠标靠右边缘自动弹出 / 离开自动收回」——做过，用户明确否掉了；
+入口就是底栏那颗 list 按钮。
+
+**热区只覆盖控件本身**（用户抱怨过「整条边都是判定区域」）：
+- 顶栏：只在「返回键 ~ 搜索框右缘」这一段 + 顶部 12px 内才触发（`headerSpan()` 量出来的，
+  用缓存避免每帧强制布局；缓存键是 `window.innerWidth`，**不要**再加 resize 监听）。
+- 左侧栏：整条左边缘 12px（这个是用户认可的）。
+- 右侧：**没有**热区（见上）。
+
+**缩略图统一走 `imageThumbUrl(src, size)`**（`theme.js`，识 `thumbnail=` 与 `param=` 两种写法、
+`data:/blob:/#` 直接原样返回）：底栏小封面用 200，amlbg 背景用 512。
+以前 `ui.js` / `backdrop.js` 各写一份且行为不一致（`param=` 的封面会变成两个尺寸参数）。
+
+**全屏判定的兜底**：`ensureVinylObserver()` 在「封面容器被整棵移除」（路由切走）时
+必须补一次 `scheduleVinylActive(false)`，否则 `html.hush-vinyl-active` 会残留 ——
+表现是正文 `visibility:hidden`、底栏消失、热区都唤不出来，只能刷新。
+
+**顶栏滑入用 `top` 不用 `transform`**：搜索框的 `backdrop-filter` 是那一层的后代，
+祖先跑 `transform` 动画时 Chrome 会把模糊推迟到动画结束才画（观感＝先透明、到位后突然变玻璃）。
 
 ## 整页背景 / 自动隐藏的 chrome（v6.3.0 起）
 

@@ -34,8 +34,44 @@ const ACCENT_HEX = '#fa2d48'; // 高亮：图标 / 进度 / hover / 红心
 const ACCENT_FILL = '250, 45, 72'; // #fa2d48 的 rgba 分片
 const ACCENT_FILL_DEEP = '200, 30, 55'; // #c81e37，实心按钮渐变的深色端
 const ACCENT_TEXT_ON_FILL = '#ffffff'; // 红底上用白字
-// 侧边栏是悬浮抽屉，会盖在内容（歌单封面等）上面，底不能太透，否则文字看不清
-const SIDEBAR_TRANSLUCENT = 'rgba(17, 17, 19, 0.94)';
+// ── 毛玻璃（v6.7.2）：全局只有这一套参数 ──
+// 用户要求「各个地方的毛玻璃质感参数要一致」，所以这里定四件套（底色 / 模糊 / 高光边 /
+// 浮起阴影），下面所有玻璃面 —— 侧栏、底栏、搜索框、建议栏、菜单、弹窗、播放列表、
+// 返回键、玻璃按钮 —— 全部引用这几个常量，**不要在规则里再写一次性数值**。
+// 仍然只有一层 backdrop-filter：不加第二层、不加 SVG 噪声，开销最低。
+// 全屏底栏不用玻璃（用户明确要求），所以玻璃规则都限定在非全屏。
+const GLASS_FILL = 'rgba(18, 18, 20, 0.55)'; // 统一的半透底
+const GLASS_BLUR = 'blur(20px) saturate(1.1)'; // 统一的模糊（+ 一点提饱和）
+const GLASS_EDGE_COLOR = 'rgba(255, 255, 255, 0.10)'; // 统一的边线色
+const GLASS_EDGE = '1px solid ' + GLASS_EDGE_COLOR; // 统一的 1px 高光边
+const GLASS_ELEVATION = '0 18px 48px rgba(0, 0, 0, 0.45)'; // 浮层阴影（弹窗 / 菜单 / 建议）
+const GLASS_SHADOW_LEFT = '18px 0 48px rgba(0, 0, 0, 0.45)'; // 左侧抽屉
+// 半透白：侧栏选中胶囊 / 主播放键底色共用一个值
+const SURFACE_SOFT = 'rgba(255, 255, 255, 0.12)';
+// 底栏那条内阴影高光用同一个边线色
+// 强调色统一走「当前歌曲封面色」：backdrop.js 采样后写到 <html> 的 --hush-track-color，
+// 进度条用的就是它。爱心 / 正在播放指示这类图标也全部吃它，换歌即变；
+// 还没采到色（首帧 / 封面加载失败）才回落到 Apple 红。
+const TRACK_COLOR = `var(--hush-track-color, ${ACCENT_HEX})`;
+
+// ── 动效：侧栏 / 普通底栏 / 顶栏三条抽屉共用这一套曲线 + 时长 ──
+// 右侧播放列表用站点自己的 180ms 滑入 / 滑出，我们只改材质。
+const DRAWER_TIME = '0.32s';
+const DRAWER_EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
+const DRAWER_MOTION = `${DRAWER_TIME} ${DRAWER_EASE}`;
+
+// 毛玻璃组件共用同一个声明块：组件只报选择器，质感参数一律来自上面那组常量，
+// 新增玻璃面时不要再手抄一遍数值（否则就会出现「有的 14px、有的 20px」那种不一致）。
+function glassRule(selectors, extra) {
+  return `${selectors} {
+    background-color: ${GLASS_FILL} !important;
+    background-image: none !important;
+    backdrop-filter: ${GLASS_BLUR} !important;
+    -webkit-backdrop-filter: ${GLASS_BLUR} !important;
+    border: ${GLASS_EDGE} !important;
+    ${extra || ''}
+  }`;
+}
 
 const SKIN_CSS = `
   /* ══════════════════════════════════════════════════════════════
@@ -76,12 +112,8 @@ const SKIN_CSS = `
     min-height: 0 !important;
   }
 
-  /* ── 侧边栏：近黑底 + 磨砂（它是覆盖在内容上的抽屉，见下面「悬浮抽屉」那段） ── */
-  html body #contentContainer {
-    background: ${SIDEBAR_TRANSLUCENT} !important;
-    backdrop-filter: blur(30px) saturate(1.15);
-    -webkit-backdrop-filter: blur(30px) saturate(1.15);
-  }
+  /* ── 侧边栏：毛玻璃（覆盖在内容上的抽屉，见下面「悬浮抽屉」那段） ── */
+  ${glassRule('html body #contentContainer', 'border: 0 !important;')}
   [class*="LeftScrollContainer"] {
     background: transparent !important;
   }
@@ -136,19 +168,29 @@ const SKIN_CSS = `
     background: transparent !important;
     background-image: none !important;
   }
-  /* ── 搜索框：深色底 + 反白字（站点默认透明底 + 粉紫渐变环） ── */
-  html body .searchbox.searchbox {
-    background-color: ${BG_SURFACE} !important;
-    background-image: none !important;
-    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  /* ── 搜索框：毛玻璃 + 反白字（站点默认透明底 + 粉紫渐变环） ── */
+  ${glassRule('html body .searchbox.searchbox')}
+  /* 搜索建议框：用户不要（没用），整块不显示 —— 按「里面装着 SearchResults」精确命中，
+     别把底栏菜单 / 歌单菜单这些同样是 Popover 的浮层一起藏了。 */
+  html body [class*="PopoverWrapper"]:has([class*="SearchResults"]),
+  html body .cmd-popover-wrapper:has([class*="SearchResults"]) {
+    display: none !important;
   }
   html body .searchbox.searchbox::after {
     background: none !important;
   }
   html body .searchbox.searchbox input {
-    background-color: ${BG_SURFACE} !important;
+    background-color: transparent !important;
     color: #ffffff !important;
     caret-color: #ffffff !important;
+  }
+  /* 搜索框里的放大镜整块摘掉（用户不要）：它是 .cmd-input-prefix 里的「搜索」主按钮，
+     藏掉后把输入框的左内边距补回 12px，Enter 照样能搜索。 */
+  html body .searchbox.searchbox .cmd-input-prefix {
+    display: none !important;
+  }
+  html body .searchbox.searchbox .cmd-input {
+    padding-left: 12px !important;
   }
   html body .searchbox.searchbox input::placeholder {
     color: rgba(255, 255, 255, 0.4) !important;
@@ -162,19 +204,126 @@ const SKIN_CSS = `
   html body [class*="cmd-button"] {
     background-image: none !important;
   }
+
+  /* ════════════════════════════════════════════════════════════
+   * 毛玻璃浮层（非全屏）
+   * 站点自己的组件已经用 --colorFunction* 当底，但我们的 token 是不透明的近黑
+   * （BG_SURFACE / BG_ELEVATED），一盖就把站点原生的半透 + blur 吃掉了。
+   * 这里统一把「盖在内容上的层」改回半透 + 一层 blur：
+   *   搜索建议 / 下拉菜单（cmd-popover）、右键菜单（StyledMenu）、
+   *   新建议弹窗（cmd-modal-content）、播放列表侧栏（cmd-sidesheet-inner）。
+   * 注意：底栏和全屏底栏不在这里，见下面各自那一段。
+   * ════════════════════════════════════════════════════════════ */
+  /* 下拉 / 右键菜单 */
+  ${glassRule(
+    'html body [class*="PopoverWrapper"], html body .cmd-popover-wrapper, html body .cmd-dropdown-wrapper, html body .cmd-dropdown, html body .cmd-popover',
+    'border-radius: 12px !important; box-shadow: ' + GLASS_ELEVATION + ' !important;'
+  )}
+  /* 菜单（底栏「添加到歌单」、「更多」那些） */
+  ${glassRule('html body [class*="StyledMenu"]', 'box-shadow: ' + GLASS_ELEVATION + ' !important;')}
+  /* 新建歌单 / 确认框这类居中弹窗 */
+  ${glassRule('html body .cmd-modal-content', 'box-shadow: ' + GLASS_ELEVATION + ' !important;')}
+  /* 弹窗里的输入框：同一套底色 + 高光边（它下面已经是玻璃，再叠 blur 没意义） */
+  html body .cmd-modal-content .cmd-input-wrapper,
+  html body .cmd-modal-content input,
+  html body .cmd-modal-content textarea {
+    background-color: ${GLASS_FILL} !important;
+    border: ${GLASS_EDGE} !important;
+  }
+  /* 播放列表侧栏（cmd-sidesheet）：站点自己就是「半透 + blur(160px)」的玻璃，
+     但 #page_pc_playlist 上有一层行内 background: var(--colorFunction17) 把它盖死了。
+     行内样式没有 !important，直接压成透明，露出下面那层玻璃。
+     blur 160px 太贵，换成和全局一致的一层 20px。 */
+  html body #page_pc_playlist {
+    background: transparent !important;
+  }
+  ${glassRule('html body .cmd-sidesheet-inner')}
+  /* 播放列表侧栏的「呈现方式」完全交还站点：贴右边、自己的 12px 左圆角、
+     自己的 180ms 滑入 / 滑出动画、自己的投影，我们只改材质（玻璃），
+     不调位置、不改圆角、不覆盖动画。 */
+
+  /* ── 播放列表浮层头部的小按钮（收藏全部 / 清空 / 定位当前歌曲 …）：
+     站点是裸图标按钮，这里给它们同一套玻璃小胶囊，和其它玻璃面一致。 ── */
+  ${glassRule('html body [class*="cmd-sidesheet-header"] button', 'border-radius: 8px !important;')}
+
+  /* ── 顶栏返回键：也做成玻璃小按钮（站点平时是描边、hover 才上底色） ── */
+  ${glassRule('html body [class*="HistoryIconBackground"]')}
+  /* hover 只提亮，不换材质（保持同一套质感参数） */
+  html body [class*="HistoryIconBackground"]:hover {
+    filter: brightness(1.35) !important;
+  }
+
+  /* ── 顶栏：返回键 + 搜索框整体居中（不再贴左边） ──
+     HeaderRow 是 grid，列宽写死（28 8 258 8 36 20 …），所以直接把这两个脱离网格，
+     搜索框绝对居中，返回键贴在它左边（258/2 + 8 + 28 = 165px）。 */
+  html body [class*="HeaderRow"] {
+    position: relative !important;
+  }
+  html body [class*="HeaderRow"] [class*="SearchWrapper"] {
+    position: absolute !important;
+    left: 50% !important;
+    top: 50% !important;
+    width: 258px !important;
+    margin: 0 !important;
+    transform: translate(-50%, -50%) !important;
+  }
+  html body [class*="HeaderRow"] > [class*="HistoryIconBackground"] {
+    position: absolute !important;
+    left: calc(50% - 165px) !important;
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+  }
   html body .cmd-button-surface-pri,
   html body .cmd-button-surface-pri .icon,
   html body .cmd-button-surface-pri i,
-  html body .cmd-button-surface-pri svg,
-  html body [class*="playorPauseIconStyle"] .icon,
-  html body [class*="playorPauseIconStyle"] i,
-  html body [class*="playorPauseIconStyle"] svg {
+  html body .cmd-button-surface-pri svg {
     color: ${ACCENT_TEXT_ON_FILL} !important;
     fill: ${ACCENT_TEXT_ON_FILL} !important;
   }
   html body .cmd-badge-primary.cmd-badge-solid,
   html body .cmd-badge-primary.cmd-badge-solid .cmd-badge-count {
     color: #000000 !important;
+  }
+  /* ── 实心主按钮（播放全部 / 登录 / 搜索 …）：不再用红色渐变 ──
+     站点是 linear-gradient(242.83deg, colorSecondary1_2, colorSecondary1_1)，
+     在我们的 Apple 红下就是一块大红块，压在玻璃上一眼脏。改成中性白玻璃：
+     半透白底 + 白字 + 1px 高光边。带 .cmd-button-surface-dark 的（主播放键）
+     保持站点自己那套半透 + blur，不在这里盖。 */
+  ${glassRule(
+    'html body .cmd-button-surface-pri:not(.cmd-button-surface-dark), html body .cmd-button-surfacePri:not(.cmd-button-surface-dark)',
+    'color: #ffffff !important;'
+  )}
+  html body .cmd-button-surface-pri:not(.cmd-button-surface-dark):hover,
+  html body .cmd-button-surfacePri:not(.cmd-button-surface-dark):hover {
+    filter: brightness(1.3) !important;
+  }
+  /* 侧栏选中项：站点用主色实心充填，改成半透白玻璃胶囊 */
+  html body #contentContainer [class*="ItemContainer"][class*="active"],
+  html body #contentContainer [class*="ItemContainer"].selected {
+    background-color: ${SURFACE_SOFT} !important;
+    background-image: none !important;
+    color: #ffffff !important;
+  }
+  /* 「创建的歌单」选中项：站点不是给行本身染色，而是行里塞了一个 div.background
+     画 linear-gradient(270deg, #c81e37, #fa2d48)（暗红渐变），所以单改行的背景没用。
+     这里把那一层换成同一个选中胶囊的底色，看起来和上面几个栏目一致。 */
+  html body #contentContainer [class*="selected"] > div.background,
+  html body #contentContainer [class*="selected"] > [class*="ItemBackground"] {
+    background-color: ${SURFACE_SOFT} !important;
+    background-image: none !important;
+  }
+  /* 当前播放的曲目：站点把整行文字（歌名 + 歌手）刷成粉红，压在玻璃上很脏 → 改白 */
+  html body .title-playing,
+  html body .sub-title-playing,
+  html body [class*="title-playing"],
+  html body [class*="title-playing"] a {
+    color: #ffffff !important;
+  }
+  /* 选中的 tab 下划线：站点是 linear-gradient(242.3deg, 暗红…)，改成白色 */
+  html body [class*="cmd-tabs-tab-active"]::after,
+  html body [class*="cmd-tabs-tab-active"] ::after {
+    background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.5)) !important;
+    background-color: transparent !important;
   }
   /* 去掉「我喜欢的音乐」上方的分组分隔线 / 空行 */
   .first-group.show-bottom-border {
@@ -190,13 +339,28 @@ const SKIN_CSS = `
     margin-top: 0 !important;
   }
 
-  /* ── 底栏专辑封面：静态（不转）+ 圆角 ── */
+  /* ── 底栏专辑封面：静态（不转）+ 圆角 + 垂直居中 ──
+     站点把它塞在 flex 行里，父级是 align-items:center，但自己带了上下 margin，
+     80px 的条里会偏 1~2px，看起来就是「没居中」。这里清掉 margin 并强制 flex 居中。 */
   [class*="vinylImgCls"] {
     border-radius: 8px !important;
     background: none !important;
     animation: none !important;
     will-change: auto !important;
     overflow: hidden !important;
+  }
+  html body [class*="DefaultBarWrapper"] [class*="vinylImgCls"] {
+    align-self: center !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    display: flex !important;
+  }
+  html body [class*="DefaultBarWrapper"] [class*="vinylImgCls"] img {
+    display: block !important;
+    margin: 0 !important;
+    vertical-align: middle !important;
   }
   [class*="vinylImgCls"] img {
     width: 100% !important;
@@ -273,7 +437,7 @@ const SKIN_CSS = `
     display: none !important;
   }
 
-  /* ── 控制图标（底栏 + 全屏条）：默认白，hover/激活强调色 ── */
+  /* ── 控制图标（底栏 + 全屏条）：默认白，hover 提亮（不用品牌红：一碰就红很脏） ── */
   html body :is([class*="DefaultBarWrapper"], [class*="VinylPageBarWrapper"]) :is([class*="miniBarIcon"], [class*="MiniBarMiddleIcon"], [class*="middleHover"]) {
     color: #ffffff !important;
     fill: #ffffff !important;
@@ -282,8 +446,10 @@ const SKIN_CSS = `
     background: #ffffff !important;
   }
   html body :is([class*="DefaultBarWrapper"], [class*="VinylPageBarWrapper"]) :is([class*="miniBarIcon"], [class*="MiniBarMiddleIcon"]):hover {
-    color: ${ACCENT_HEX} !important;
-    fill: ${ACCENT_HEX} !important;
+    color: #ffffff !important;
+    fill: #ffffff !important;
+    opacity: 0.62 !important;
+    transition: opacity 0.16s ease !important;
   }
 
   /* ── 进度条上的「高潮」标记点：普通底栏（slider-default）与全屏底栏（slider-vinyl）
@@ -302,9 +468,29 @@ const SKIN_CSS = `
      且都不要前端透明，所以这里直接把 .track 的 background 盖成实色。
      还没采到色（首帧 / 封面加载失败）时回落到强调色。 */
   html body [class*="StyledSliderContainer"] .track {
-    background: var(--hush-track-color, ${ACCENT_HEX}) !important;
+    background: ${TRACK_COLOR} !important;
     opacity: 1 !important; /* 站点给 .track 设了 0.7 透明度，一并去掉，颜色才是实色 */
   }
+  /* ── 音量浮层：站点是 volumnTooltipCss（38x132 的小竖条卡片，底色 --colorFunction15），
+     给它同一套玻璃；里面的竖滑条 .VolumnSlider .track 是红色渐变，改成歌曲色。 ── */
+  ${glassRule('html body [class*="volumnTooltipCss"]', 'border-radius: 8px !important;')}
+  html body [class*="volumnTooltipCss"]::before {
+    background: ${GLASS_FILL} !important;
+  }
+  html body [class*="VolumnSlider"] .track {
+    background: ${TRACK_COLOR} !important;
+    background-image: none !important;
+  }
+
+  /* 浮层里的滑块（音量条等别的 Slider 组件）：已播部分同样走歌曲色 */
+  html body [class*="cmd-slider"] [class*="track"],
+  html body [class*="cmd-slider"] [class*="Track"],
+  html body [class*="cmd-slider"] [class*="fill"],
+  html body [class*="cmd-slider"] [class*="Fill"] {
+    background: ${TRACK_COLOR} !important;
+    background-image: none !important;
+  }
+
   /* 未播 / 缓冲：普通底栏用白色半透明；全屏底栏保持站点自己的深色，叠在背景上不抢眼 */
   html body [class*="StyledSliderContainer"]:not(.slider-vinyl)::before {
     background: rgba(255, 255, 255, 0.3) !important;
@@ -317,13 +503,30 @@ const SKIN_CSS = `
     background: #ffffff !important;
   }
 
-  /* ── 点赞红心 → 强调色 ── */
-  [title^="取消喜欢"],
-  [title^="取消喜欢"] svg,
-  [title^="取消喜欢"] path,
-  [title^="取消喜欢"] i {
-    color: ${ACCENT_HEX} !important;
-    fill: ${ACCENT_HEX} !important;
+  /* ── 爱心：全站统一跟「当前歌曲封面色」走（和进度条同一个变量） ──
+     列表「喜欢」列、底栏点赞、歌单里的小心心…用的都是 cmd-icon-like（[aria-label="like"]），
+     已喜欢的是 [title="取消喜欢"]、未喜欢的是 [title="喜欢"]，这里一并染色。
+     同时给「正在播放」指示（class 里带 playing 的图标 / svg）同色，和进度条一致。 */
+  html body [title="喜欢"],
+  html body [title^="取消喜欢"],
+  html body [aria-label="like"],
+  html body .cmd-icon-like,
+  html body .cmd-icon-liked,
+  html body [title="喜欢"] svg,
+  html body [title="喜欢"] path,
+  html body [title="喜欢"] i,
+  html body [title^="取消喜欢"] svg,
+  html body [title^="取消喜欢"] path,
+  html body [title^="取消喜欢"] i,
+  html body [aria-label="like"] svg,
+  html body [aria-label="like"] path,
+  html body [class*="playing"] svg,
+  html body [class*="playing"] path,
+  html body [class*="playing"] [class*="cmd-icon"],
+  html body [class*="Playing"] svg,
+  html body [class*="Playing"] path {
+    color: ${TRACK_COLOR} !important;
+    fill: ${TRACK_COLOR} !important;
   }
 
   /* ── 评论隐藏（收藏保留，用户要收藏专辑 / 歌曲） ── */
@@ -333,13 +536,28 @@ const SKIN_CSS = `
     display: none !important;
   }
 
+  /* ── 列表行首那颗播放键（序号列里悬停出现的小三角）──
+     站点原生是 cmd-button + .play-btn，我们上面那条「主播放键」规则会给它画 20x28 的
+     半透白圆底；列表里那个圆底很丑，用户要「只留三角形」→ 把底色 / 圆角 / 阴影去掉，
+     图标颜色仍由下面那条白字规则提供。只限定在表格行的序号列，底栏那颗播放键不受影响。 */
+  html body div.tr [class*="td-num"] button.play-btn,
+  html body div.tr [class*="td-num"] button:has([aria-label="play"]) {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
   /* ── 主播放键：圆形、淡灰、无渐变 ── */
   html body [class*="playorPauseIconStyle"],
   html body [class*="StyledRoundPlayButton"],
   html body .play-btn,
   html body [class*="play-pause-btn"] {
     background-image: none !important;
-    background-color: rgba(255, 255, 255, 0.12) !important;
+    background-color: ${SURFACE_SOFT} !important;
     border-radius: 50% !important;
   }
   html body [class*="playorPauseIconStyle"] .icon,
@@ -373,7 +591,7 @@ const SKIN_CSS = `
     position: relative !important;
     inset: auto !important;
     transform: translateY(-6vh) !important;
-    transition: transform 0.3s ease !important;
+    transition: transform ${DRAWER_MOTION} !important;
     width: min(56vh, 56vw) !important;
     height: min(56vh, 56vw) !important;
     display: block !important;
@@ -424,7 +642,7 @@ const SKIN_CSS = `
     background-size: cover !important;
     background-position: center !important;
     transform: translateY(-6vh) !important;
-    transition: transform 0.3s ease !important;
+    transition: transform ${DRAWER_MOTION} !important;
   }
   /* 底栏隐藏时封面平滑移到视口正中 */
   html.hush-vinyl-active:not(.hush-vinyl-bar-show) body [class*="VoiceCoverContainer"] .cover {
@@ -510,7 +728,7 @@ const SKIN_CSS = `
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] button,
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] > div,
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="right-side"] {
-    transition: opacity 0.28s ease, transform 0.28s ease !important;
+    transition: opacity ${DRAWER_MOTION}, transform ${DRAWER_MOTION} !important;
   }
   html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] .side,
   html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] [class*="middle"] button,
@@ -520,16 +738,24 @@ const SKIN_CSS = `
     transform: translateY(12px) !important;
     pointer-events: none !important;
   }
-  /* 隐藏控制键时不留底栏背景 */
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] {
+  /* ── 全屏底栏：**完全不要玻璃**（用户明确要求） ──
+     站点原生给了 background: var(--colorWhite12) + backdrop-filter: blur(120px)，
+     这里不管显/隐一律摸成透明 + 无模糊，只剩进度条和控制图标本身。 */
+  html.hush-vinyl-active [class*="VinylPageBarWrapper"] {
     background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border: none !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    /* 站点空闲时会自己把整条底栏 display:none / 收成 opacity:0，强制留着 */
+    opacity: 1 !important;
+    visibility: visible !important;
   }
   /* 进度条：控制键隐藏时下移底栏高度，落到底部；鼠标靠近再滑回原位 */
   html.hush-vinyl-active [class*="StyledSliderContainer"] {
-    transition: transform 0.28s ease !important;
+    transition: transform ${DRAWER_MOTION} !important;
     will-change: transform;
   }
   html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="StyledSliderContainer"] {
@@ -538,11 +764,6 @@ const SKIN_CSS = `
   /* 鼠标靠到左上角退出按钮时站点会退出 vinyl-mode，别让普通底栏冒出来 */
   html.hush-vinyl-active footer [class*="DefaultBarWrapper"] {
     display: none !important;
-  }
-  /* 不要让站点自身的“空闲自动隐藏”把整条底栏也收走 */
-  html.hush-vinyl-active [class*="VinylPageBarWrapper"] {
-    opacity: 1 !important;
-    visibility: visible !important;
   }
 
   /* ── 侧边栏：悬浮抽屉（布局里不占位，内容始终满宽）──
@@ -567,25 +788,27 @@ const SKIN_CSS = `
     width: 202px !important;
     height: 100vh !important;
     z-index: 900 !important;
-    transition: transform 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) !important;
+    transition: transform ${DRAWER_MOTION} !important;
   }
   html:not(.hush-sidebar-show) body #contentContainer,
   html.hush-vinyl-active body #contentContainer {
     transform: translateX(-104%) !important;
   }
   html.hush-sidebar-show:not(.hush-vinyl-active) body #contentContainer {
-    box-shadow: 18px 0 44px rgba(0, 0, 0, 0.5) !important;
+    box-shadow: ${GLASS_SHADOW_LEFT} !important;
   }
 
-  /* ── 普通底栏：自动收起，鼠标靠近视口底部才滑出（与全屏底栏同一个热区逻辑）──
+  /* ── 普通底栏：毛玻璃 + 自动收起，鼠标靠近视口底部才滑出（与全屏底栏同一个热区逻辑）──
      用 translate 而不是 display，免得站点重新排版；收起时让开点击。
-     拖动进度条（鼠标按下）期间不要收起。html 上的 .hush-bar-show 由 JS 维护。 */
-  html body footer [class*="DefaultBarWrapper"] {
-    transition: transform 0.3s ease, opacity 0.3s ease !important;
-  }
+     拖动进度条（鼠标按下）期间不要收起。html 上的 .hush-bar-show 由 JS 维护。
+     玻璃只给普通页；全屏底栏不要（见上面那一段）。 */
+  ${glassRule(
+    'html:not(.hush-vinyl-active) body footer [class*="DefaultBarWrapper"]',
+    'border: 0 !important; box-shadow: inset 0 1px 0 ' + GLASS_EDGE_COLOR + ' !important; transition: transform ' +
+      DRAWER_MOTION + ' !important;'
+  )}
   html:not(.hush-bar-show) body footer [class*="DefaultBarWrapper"] {
     transform: translateY(110%) !important;
-    opacity: 0 !important;
     pointer-events: none !important;
   }
 
@@ -600,12 +823,15 @@ const SKIN_CSS = `
     top: 0 !important;
     width: 100% !important;
     z-index: 998 !important;
-    transition: transform 0.3s ease, opacity 0.3s ease !important;
+    /* 用 top 而不是 transform 做滑入：搜索框的 backdrop-filter 是这一层的后代，
+       祖先一旦在跑 transform 动画，Chrome 会把模糊延后到动画结束才画出来，
+       看起来就是「先透明、滑到位后才突然变毛玻璃」。换成 top 走布局动画（就这一条
+       72px 的条，每帧重绘代价可忽略），模糊就是逐帧实时的，和底栏 / 侧栏一致。 */
+    transition: top ${DRAWER_MOTION} !important;
   }
   html:not(.hush-header-show) body div:has(> [class*="HeaderRow"]),
   html.hush-vinyl-active body div:has(> [class*="HeaderRow"]) {
-    transform: translateY(-100%) !important;
-    opacity: 0 !important;
+    top: -80px !important;
     pointer-events: none !important;
   }
 
@@ -819,6 +1045,17 @@ const STORAGE_KEY = 'netease-hider-enabled';
 const THEME_KEY = 'currentTheme';
 // 同源 localStorage 镜像：让页面脚本执行前就能同步决定是否进入深色，避免闪白。
 const MIRROR_KEY = 'netease-hider-mirror';
+
+// 站点 imageView 缩略图：thumbnail=40y40 与 param=140y140 两种写法都有，
+// 统一用这一个函数改写尺寸（底栏小封面 200、amlbg 背景 512）。
+const IMG_SIZE_RE = /([?&](?:thumbnail|param)=)(\d+y\d+)/i;
+function imageThumbUrl(src, size) {
+  // 非 http(s) 的图（data: 占位、blob:、带 #fragment 的）不要拼参数，否则直接裂图
+  if (!src || /^(data|blob):/i.test(src) || src.indexOf('#') !== -1) return src;
+  const want = size + 'y' + size;
+  if (IMG_SIZE_RE.test(src)) return src.replace(IMG_SIZE_RE, (m, head, cur) => (cur === want ? m : head + want));
+  return src + (src.indexOf('?') === -1 ? '?' : '&') + 'imageView=&thumbnail=' + want;
+}
 
 // localStorage 在沙箱/禁用第三方 cookie 等情况下会抛异常，统一包一下。
 function lsSet(key, value) {

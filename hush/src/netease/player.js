@@ -87,7 +87,13 @@ function ensureVinylObserver() {
   if (vinylObserver) vinylObserver.disconnect();
   vinylObserver = null;
   vinylTargets = els;
-  if (!els.length) return; // 不在全屏页：没有封面可观察
+  if (vinylActive) updateVinylBarMetrics(); // 只在重建这一支里量，别每 400ms 强制布局
+  if (!els.length) {
+    // 封面容器被整棵移除（路由切走）= 已经离开全屏页；不补这一下会卡在
+    // hush-vinyl-active：正文 visibility:hidden、底栏 display:none，只能刷新。
+    if (vinylActive) scheduleVinylActive(false);
+    return;
+  }
   vinylObserver = new IntersectionObserver((entries) => {
     entries.forEach((e) => {
       vinylVisibleMap.set(e.target, e.isIntersecting && e.boundingClientRect.width > 0);
@@ -132,8 +138,36 @@ const SIDEBAR_HOLD = 210; // px：展开后鼠标在这个宽度内不收起（�
 const HEADER_CLASS = 'hush-header-show';
 const HEADER_EDGE = 12; // px：顶部唤出热区高度
 const HEADER_HOLD = 80; // px：展开后鼠标在这个高度内不收起（顶栏 72）
+// 顶栏热区只覆盖「返回键 + 搜索框」那一段（居中），不是整条顶边：鼠标戳到左上角 /
+// 右上角不该把搜索条叫出来。展开后左右各放宽 160px，免得手一抖就收回去。
+const HEADER_SPAN_PAD = 24;
+const HEADER_SPAN_PAD_OPEN = 160;
+let headerSpanCache = null;
+// 热区监听句柄（startHotZones / stopHotZones 共用）
 let hotZoneHandler = null;
 let hotZoneRaf = 0;
+
+function headerSpan() {
+  const w = window.innerWidth;
+  if (headerSpanCache && headerSpanCache.w === w) return headerSpanCache;
+  let left = w / 2 - 200;
+  let right = w / 2 + 200;
+  const sw = document.querySelector('[class*="HeaderRow"] [class*="SearchWrapper"]');
+  if (sw) {
+    const r = sw.getBoundingClientRect();
+    if (r.width > 80) {
+      left = r.left;
+      right = r.right;
+    }
+  }
+  const back = document.querySelector('[class*="HeaderRow"] > [class*="HistoryIconBackground"]');
+  if (back) {
+    const b = back.getBoundingClientRect();
+    if (b.width > 8) left = Math.min(left, b.left);
+  }
+  headerSpanCache = { left, right, w };
+  return headerSpanCache;
+}
 
 // 量一下底栏实际高度，写进 CSS 变量，供进度条下移用
 function updateVinylBarMetrics() {
@@ -170,9 +204,13 @@ function startHotZones() {
       const sidebarOpen = html.classList.contains(SIDEBAR_CLASS);
       const nearSidebar = e.clientX <= (sidebarOpen ? SIDEBAR_HOLD : SIDEBAR_EDGE);
       html.classList.toggle(SIDEBAR_CLASS, !vinyl && nearSidebar);
-      // 顶栏：已展开时只要鼠标还在顶栏高度内就不收；在搜索框里打字时别收走
+      // 顶栏：热区 = 「返回键 + 搜索框」那一段（居中），不是整条顶边；
+      // 已展开时左右放宽一些、高度放宽到 HEADER_HOLD，在搜索框里打字时别收走
       const headerOpen = html.classList.contains(HEADER_CLASS);
-      const nearHeader = e.clientY <= (headerOpen ? HEADER_HOLD : HEADER_EDGE);
+      const span = headerSpan();
+      const spanPad = headerOpen ? HEADER_SPAN_PAD_OPEN : HEADER_SPAN_PAD;
+      const inSpan = e.clientX >= span.left - spanPad && e.clientX <= span.right + spanPad;
+      const nearHeader = inSpan && e.clientY <= (headerOpen ? HEADER_HOLD : HEADER_EDGE);
       const typing = !!(document.activeElement && document.activeElement.closest &&
         document.activeElement.closest('[class*="HeaderRow"]'));
       // 侧边栏展开时顶栏让位（左上角同时够到两者时只出侧边栏，不然返回键/搜索框会压在栏目名上）

@@ -7,13 +7,10 @@
 // 站点是 SPA，导航时会重渲染，用 MutationObserver 节流后重跑；
 // 不用 TreeWalker（曾把页面卡死）。
 // ─────────────────────────────────────────────────────────────
-const SIDEBAR_RENAME = [
-  ['#community', 'Following'],
-  ['#myFavoriteMusic', 'Favorites'],
-  ['#myFavorite', 'Collection'],
-];
+
 // 侧栏分组标题（带数量，如「创建的歌单 23」）→ 英文分区标题（保留数量）
 const SIDEBAR_GROUP = { from: '创建的歌单', to: 'PLAYLISTS' };
+// 侧栏三条：显示文案直接复用下面的 RENAME_TEXT（数据只留一份）
 // 通用 UI 文案 → English（Apple Music 式 Title Case；不含歌名 / 专辑名等动态内容）
 const RENAME_TEXT = {
   // 侧栏 / 页面大标题
@@ -66,8 +63,14 @@ const RENAME_TEXT = {
   '万人收藏': '10K+ Saves',
   '纯音乐': 'Instrumental',
 };
+const SIDEBAR_RENAME = [
+  ['#community', '我的关注'],
+  ['#myFavoriteMusic', '我喜欢的音乐'],
+  ['#myFavorite', '我的收藏'],
+].map(([sel, key]) => [sel, RENAME_TEXT[key] || key]); // 查不到就保留原文，别渲染 undefined
 // 「评论 / 收藏者 / 已购专辑」标签（tab）无稳定类名，按文字匹配（允许尾部计数）
-const HIDE_TABS_RE = /^(评论|收藏者|已购专辑|收藏专辑)\s*\d*$/;
+// 站点会渲染成「评论 1.2万」「收藏者 3,214」这种带千分位 / 万字的计数，一并认。
+const HIDE_TABS_RE = /^(评论|收藏者|已购专辑|收藏专辑)\s*[\d.,]*(万|亿|w|k|\+)?$/i;
 // 小徽标：只藏「已购」（用户要求保留 VIP / 音质 SQ 标识）
 const HIDE_TAG_RE = /^已购/;
 
@@ -100,7 +103,7 @@ function replaceTextDeep(el, from, to, depth) {
 const TAB_ORDER = [
   '专辑详情', '歌手详情', '相似歌手', '最近爱听', '最近听过',
   '综合', '单曲', '歌单', '声音', '播单', '歌词', '视频', '歌曲',
-  '专辑', '评论', '收藏者', '全部', '歌手', '用户', '笔记', '播客',
+  '专辑', '全部', '歌手', '用户', '笔记', '播客',
   '关注', '最近一周', '所有时间',
 ];
 // tab 里个别标题和通用文案不同（不能复用 RENAME_TEXT 的那份翻译）
@@ -152,9 +155,7 @@ function renameCommunityPage() {
   if (!root) return;
   const title = root.querySelector('[class*="HeaderWrapper"] .title');
   if (title && title.textContent.trim() === '关注') title.textContent = 'Following';
-  root.querySelectorAll('button').forEach((btn) => {
-    if (btn.textContent.trim() === '发布' && btn.style.display !== 'none') btn.style.display = 'none';
-  });
+  // 「发布」按钮由 SKIN_CSS 的 button:has(.post-icon) 隐藏，JS 不再重复设置内联样式
 }
 
 // 用户主页计数标签：关注 / 粉丝
@@ -214,13 +215,15 @@ function renameSearchPage() {
 }
 
 // 表格表头：`.th` 的 textContent 会混入排序提示（如「标题默认」），
-// 所以直接改里面的叶子 `.title`，并用单数表头名。
-const TABLE_HEAD_RENAME = { '标题': 'Title', '专辑': 'Album', '喜欢': 'Likes', '时长': 'Duration', '热度': 'Plays' };
+// 所以直接改里面的叶子 `.title`。只有「专辑」是单数、和 RENAME_TEXT 里的
+// 通用表不同，其余全部复用 RENAME_TEXT。
+const TABLE_HEAD_OVERRIDE = { '专辑': 'Album' };
 
 function renameTableHeaders() {
   document.querySelectorAll('main .th .title').forEach((el) => {
     const t = el.textContent.trim();
-    if (TABLE_HEAD_RENAME[t]) el.textContent = TABLE_HEAD_RENAME[t];
+    const label = TABLE_HEAD_OVERRIDE[t] || RENAME_TEXT[t];
+    if (label && el.textContent !== label) el.textContent = label;
   });
 }
 
@@ -251,7 +254,20 @@ function renameGeneric() {
   });
 }
 
+// 底栏小封面：站点给的是 40x40 缩略图，而显示框是 60x60 —— 放大 1.5 倍必然糊。
+// 用共享的 imageThumbUrl 换成 200x200（幂等；站点重渲染写回低清时下一次 syncUi 再补）。
+const BAR_COVER_SIZE = 200;
+
+function upscaleBarCover() {
+  document.querySelectorAll('[class*="BarWrapper"] [class*="vinylImgCls"] img').forEach((img) => {
+    const src = img.getAttribute('src');
+    const next = imageThumbUrl(src, BAR_COVER_SIZE);
+    if (next && next !== src) img.setAttribute('src', next);
+  });
+}
+
 function applyRenames() {
+  upscaleBarCover();
   renameSidebarEntries();
   renameSidebarGroup();
   renamePageTabs();

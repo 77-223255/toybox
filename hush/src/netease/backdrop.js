@@ -47,9 +47,8 @@ function ensureBackdropHost() {
 
 // 把封面 URL 换成固定尺寸的缩略图（背景会被糊掉，不需要原图）
 function coverThumbUrl(src) {
-  const s = String(BACKDROP_COVER_SIZE);
-  if (/thumbnail=\d+y\d+/i.test(src)) return src.replace(/thumbnail=\d+y\d+/i, 'thumbnail=' + s + 'y' + s);
-  return src + (src.indexOf('?') === -1 ? '?' : '&') + 'imageView=&thumbnail=' + s + 'y' + s;
+  // 尺寸改写走 theme.js 的共享实现（thumbnail= / param= 两种写法都认）
+  return imageThumbUrl(src, BACKDROP_COVER_SIZE);
 }
 
 function backdropCoverSrc() {
@@ -392,6 +391,9 @@ function stopBackdrop() {
   }
   backdropCoverUrl = '';
   backdropLoadingUrl = '';
+  // 统计值也复位，免得刚重开时用上一首歌的压暗量闪一下
+  backdropLum = 0.5;
+  backdropChroma = 0.4;
   clearTrackColor();
   if (coverObserver) {
     coverObserver.disconnect();
