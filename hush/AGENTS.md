@@ -39,13 +39,13 @@ manifest 里的 `world: MAIN` 条目、原来 `postMessage` 的联动都已删�
 src/                     扩展源码（chromium 打包目录）
 src/netease/theme.js     网易云：色板 / design tokens / 皮肤样式表（SKIN_CSS）/ 深浅切换
 src/netease/ui.js        网易云：中文 UI → 英文、隐藏 tab 与徽标（纯 DOM 改写，幂等）
-src/netease/backdrop.js  网易云：amlbg 背景接线（封面 → 动画 mesh）
+src/netease/backdrop.js  网易云：amlbg 背景接线（封面 → 动画 mesh）+ 从封面采进度条颜色
 src/netease/player.js    网易云：全屏判定 / 热区显隐 / Esc 退出 / 方向键控制
 src/netease/boot.js      网易云：入口，开关、生命周期、SPA 变更调度（syncUi）
 src/hn.js                Hacker News：注入深色主题 + 调大字号（保留品牌橙）
 src/popup.html / popup.js  弹窗：上下两个无文字 ON/OFF 磁贴，撑满 popup、中间 1px 细线分割
                          （红=网易云，橙=HN）；加站点就往 body 里追加一个 .tile
-src/manifest.json        MV3（version 6.6.2）；两个 content_scripts：
+src/manifest.json        MV3（version 6.6.5）；两个 content_scripts：
                          music.163.com → vendor/amlbg.js + netease/{theme,ui,backdrop,player,boot}.js
                          （同一个 isolated world，按顺序加载、共享全局作用域），
                          news.ycombinator.com → hn.js；
@@ -375,11 +375,29 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 （`mouseleave`）时 `hideChrome()` 全收起。全屏（`hush-vinyl-active`）时侧栏 / 顶栏 /
 普通底栏都不参与。
 
-**全屏进度条颜色 = 站点默认**：全屏底栏的滑块是 `.slider-vinyl`，站点在它上面内联写
-`--track-color: linear-gradient(90deg, rgba(专辑色,.1), 专辑色)`。所以
-`SKIN_CSS` 里那组「轨道浅灰 / 已播强调色 / 滑块白」的规则都用
-`:not(.slider-vinyl)` 排除掉全屏滑块，否则会被压成固定的 Apple 红。
-普通底栏 / 音量条（`.slider-default`）仍然是强调色。
+**进度条颜色 = 歌曲色（两边同一个值，v6.6.5 起）**：站点自己的做法（反编译
+`hybrid/app.js` 确认）是——
+- 全屏底栏 `.slider-vinyl` 内联 `--track-color: linear-gradient(90deg, rgba(歌曲色,.1), 歌曲色)`，
+  也就是用户不喜欢的「前端透明」；
+- 普通底栏 `.slider-default` 根本不用歌曲色，内联的是固定的
+  `linear-gradient(270deg, var(--colorSecondary1_2) …, var(--colorSecondary1_1))`
+  （= 我们的 Apple 红）。
+
+用户要**两边都跟着封面变色、且都不要前端透明**，所以现在：
+- `src/netease/backdrop.js` 的 `artworkTrackColor(img)` 从封面（我们自己 crossOrigin
+  加载的那张 512 缩略图，页面里的 `<img>` 没有 CORS，画进 canvas 会 taint）采一个实色：
+  近白 / 近黑像素丢掉，色相做饱和度加权圆平均，S ×1.2（上限 .78）、L 固定 .56；
+  纯黑白封面回落平均色。结果由 `applyTrackColor()` 写到 `<html>` 的
+  `--hush-track-color`，**换歌即变**（跟着封面 `src` 的 MutationObserver 走）。
+- `SKIN_CSS` 里所有 `[class*="StyledSliderContainer"] .track` 都吃
+  `background: var(--hush-track-color, 强调色) !important` + `opacity:1 !important`
+  （站点给 `.track` 设了 0.7 透明度，一起去掉才是实色）。**不要**再按
+  `.slider-vinyl` / `.slider-default` 分成两套颜色。
+- 未播 / 缓冲部分：普通底栏仍是白色半透明（`::before` .3 / `.cache` .15）；
+  全屏底栏保持站点自己的深色（叠在背景 canvas 上不抢眼）。滑块小圆点两边都白。
+- 颜色采样不依赖 amlbg：`updateBackdropCover()` 先 `applyTrackColor()` 再判断
+  `backdrop`，WebGL2 起不来时进度条照样变色；`startBackdrop()` 失败也会补跑一次。
+  关掉开关时 `stopBackdrop()` 里 `clearTrackColor()` 摘掉变量。
 
 ## 网易云：键盘控制（`src/netease/player.js`）
 

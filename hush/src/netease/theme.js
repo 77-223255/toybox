@@ -293,21 +293,27 @@ const SKIN_CSS = `
     display: none !important;
   }
 
-  /* ── 进度条 / 音量条：轨道浅灰、已播强调色、滑块白 ──
-     全屏底栏的滑块是 .slider-vinyl（另一套）：站点自己在它上面内联写
-     --track-color: linear-gradient(90deg, rgba(专辑色,0.1), 专辑色)，颜色随封面走。
-     用户要全屏进度条保持这个「默认效果」，所以这里用 :not(.slider-vinyl) 排除掉它，
-     普通底栏 / 音量条（.slider-default）才用固定强调色。 */
+  /* ── 进度条：已播部分 = 从封面采样的「歌曲色」实色（普通底栏 + 全屏底栏同一个值） ──
+     颜色由 backdrop.js 从封面采出来后写到 <html> 的 --hush-track-color 上（换歌即变）。
+     站点自己在全屏滑块（.slider-vinyl）上内联写的是
+       --track-color: linear-gradient(90deg, rgba(歌曲色, 0.1), 歌曲色)
+     也就是用户不喜欢的「前端透明」；普通底栏（.slider-default）干脆不用歌曲色，
+     走固定的 colorSecondary1_1/1_2（= 我们的 Apple 红）。用户要两边都跟着封面变色、
+     且都不要前端透明，所以这里直接把 .track 的 background 盖成实色。
+     还没采到色（首帧 / 封面加载失败）时回落到强调色。 */
+  html body [class*="StyledSliderContainer"] .track {
+    background: var(--hush-track-color, ${ACCENT_HEX}) !important;
+    opacity: 1 !important; /* 站点给 .track 设了 0.7 透明度，一并去掉，颜色才是实色 */
+  }
+  /* 未播 / 缓冲：普通底栏用白色半透明；全屏底栏保持站点自己的深色，叠在背景上不抢眼 */
   html body [class*="StyledSliderContainer"]:not(.slider-vinyl)::before {
     background: rgba(255, 255, 255, 0.3) !important;
   }
   html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .cache {
     background: rgba(255, 255, 255, 0.15) !important;
   }
-  html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .track {
-    background: ${ACCENT_HEX} !important;
-  }
-  html body [class*="StyledSliderContainer"]:not(.slider-vinyl) .thumb {
+  /* 滑块小圆点：两边都白 */
+  html body [class*="StyledSliderContainer"] .thumb {
     background: #ffffff !important;
   }
 

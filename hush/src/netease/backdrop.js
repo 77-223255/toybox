@@ -99,6 +99,117 @@ function clampNum(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
+// ─────────────────────────────────────────────────────────────
+// 进度条颜色：普通底栏 + 全屏底栏共用一个「歌曲色」
+// 站点自己的做法（反编译 hybrid/app.js 确认）：全屏底栏的滑块上内联
+//   --track-color: linear-gradient(90deg, rgba(主色, 0.1), 主色)
+// 也就是用户不喜欢的「前端透明」；普通底栏则根本不用主色，用固定的
+//   colorSecondary1_1/1_2（= 我们的 Apple 红）。
+// 用户要两边都跟着封面变色、都不要前端透明，所以这里从封面自己采一个实色，
+// 写到 <html> 的 --hush-track-color，SKIN_CSS 用它盖掉 .track 的 background
+// （两边吃同一个值，进出全屏不会变色）。封面用的是我们自己 crossOrigin
+// 加载的那张 512 缩略图（页面里那张 <img> 没 CORS，画到 canvas 会把 canvas 弄脏）。
+// 取色：色相做「饱和度加权」的圆平均（多色封面才不会平均成灰）。近白 / 近黑
+// 像素丢掉 —— 白底、米色背景占地很大但不是封面的「主题色」，平均进去会把
+// 绿色封面拉成黄色；亮度给一个固定值，颜色比站点原生的更饱满一点。
+// 纯黑白 / 极暗淡封面没有可用的饱和度 → 回落到平均色（偏灰），不硬凑颜色。
+// ─────────────────────────────────────────────────────────────
+function rgbToHsl(r, g, b) {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return { h, s, l };
+}
+
+function hslToRgb(h, s, l) {
+  const t = (((h % 360) + 360) % 360) / 360;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (v) => {
+    let x = (v + 1) % 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  return {
+    r: Math.round(f(t + 1 / 3) * 255),
+    g: Math.round(f(t) * 255),
+    b: Math.round(f(t - 1 / 3) * 255),
+  };
+}
+
+function artworkTrackColor(img) {
+  const fallback = { r: 250, g: 45, b: 72 }; // 强调色：还没取到色时别闪一下别的颜色
+  try {
+    const n = 24;
+    const canvas = document.createElement('canvas');
+    canvas.width = n;
+    canvas.height = n;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, n, n);
+    const data = ctx.getImageData(0, 0, n, n).data;
+    let hx = 0;
+    let hy = 0;
+    let sSum = 0;
+    let wSum = 0;
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      count++;
+      rSum += data[i];
+      gSum += data[i + 1];
+      bSum += data[i + 2];
+      const hsl = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+      if (hsl.l > 0.9 || hsl.l < 0.1) continue; // 近白 / 近黑：背景，不是主题色
+      // 越艳、越靠近中间亮度的像素，越能代表封面的「品牌色」
+      const w = hsl.s * hsl.s * Math.pow(1 - Math.abs(2 * hsl.l - 1), 1.5);
+      if (w <= 0) continue;
+      const rad = (hsl.h * Math.PI) / 180;
+      hx += Math.cos(rad) * w;
+      hy += Math.sin(rad) * w;
+      sSum += hsl.s * w;
+      wSum += w;
+    }
+    if (wSum < 0.05 || !count) {
+      const avg = rgbToHsl(rSum / count, gSum / count, bSum / count);
+      return hslToRgb(avg.h, Math.min(0.5, avg.s * 1.2), 0.6);
+    }
+    const hue = ((Math.atan2(hy, hx) * 180) / Math.PI + 360) % 360;
+    const sat = Math.min(0.78, (sSum / wSum) * 1.2);
+    return hslToRgb(hue, sat, 0.56);
+  } catch (e) {
+    return fallback;
+  }
+}
+
+// 写到 :root（inline，优先级最高）；SKIN_CSS 里的 var(--hush-track-color, 强调色) 吃它
+function applyTrackColor(img) {
+  const c = artworkTrackColor(img);
+  const value = 'rgb(' + c.r + ', ' + c.g + ', ' + c.b + ')';
+  document.documentElement.style.setProperty('--hush-track-color', value);
+}
+
+function clearTrackColor() {
+  document.documentElement.style.removeProperty('--hush-track-color');
+}
+
 // 自己的 Image + crossOrigin（amlbg 会读像素，必须是 CORS-clean 的图）；
 // 带超时，避免偶发情况下 decode 永远不回来把整条流程卡住。
 // 传进来的必须是最终 URL（已经过 coverThumbUrl）。
@@ -124,7 +235,6 @@ function loadCoverImage(url) {
 let backdropLoadingUrl = '';
 
 async function updateBackdropCover() {
-  if (!backdrop) return;
   const src = backdropCoverSrc();
   if (!src) return;
   const url = coverThumbUrl(src);
@@ -134,8 +244,11 @@ async function updateBackdropCover() {
   try {
     const img = await loadCoverImage(url);
     // 中途又换歌了：丢掉这次结果，避免背景闪回上一首
-    if (run !== backdropRun || !backdrop) return;
+    if (run !== backdropRun) return;
     backdropCoverUrl = url;
+    // 进度条颜色不依赖 amlbg（WebGL2 不可用时也要跟着封面变色）
+    applyTrackColor(img);
+    if (!backdrop) return;
     const stats = artworkStats(img);
     backdropLum = stats.lum;
     backdropChroma = stats.chroma;
@@ -231,7 +344,11 @@ function applyBackdropTuning(vinylOverride) {
 function startBackdrop() {
   if (backdrop) return;
   const Ctor = amlbgCtor();
-  if (!Ctor) return; // vendor 没加载（理论上不会）
+  if (!Ctor) {
+    // vendor 没加载（理论上不会）：进度条颜色照样要能跟着封面变
+    updateBackdropCover();
+    return;
+  }
   const host = ensureBackdropHost();
   const canvas = host.querySelector('canvas');
   try {
@@ -254,6 +371,7 @@ function startBackdrop() {
   } catch (e) {
     backdrop = null;
     host.remove();
+    updateBackdropCover();
     return;
   }
   host.classList.add('hush-on');
@@ -274,6 +392,7 @@ function stopBackdrop() {
   }
   backdropCoverUrl = '';
   backdropLoadingUrl = '';
+  clearTrackColor();
   if (coverObserver) {
     coverObserver.disconnect();
     coverObserver = null;
@@ -322,7 +441,8 @@ function kickBackdrop() {
   backdropKickTries = 0;
   const tick = () => {
     backdropKickTimer = 0;
-    if (!backdrop || backdropCoverUrl) return;
+    // 不依赖 backdrop：进度条颜色要独立于 WebGL2 能不能起来
+    if (backdropCoverUrl) return;
     if (backdropKickTries++ >= 8) return;
     ensureBackdropWatcher();
     updateBackdropCover();
