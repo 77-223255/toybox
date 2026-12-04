@@ -78,6 +78,12 @@ async function throttle() {
   lastCall = Date.now();
 }
 
+// Codes that mean "too fast", not "no such thing". A burst of search calls earns
+// 405 (操作频繁) or -460 (网络环境存在风险); the only cure is waiting tens of seconds.
+export const RATE_CODES = new Set([405, -460, 503]);
+export const RATE_HINT = 'rate limited by netease: wait ~60s, or switch network';
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /** POST a WEAPI endpoint and return the decoded json. Throws on auth/code errors. */
 export async function api(endpoint, data = {}, { retries = 2 } = {}) {
   const payload = { ...data };
@@ -98,18 +104,88 @@ export async function api(endpoint, data = {}, { retries = 2 } = {}) {
           Cookie: cookieHeader(),
         },
         body,
+        signal: AbortSignal.timeout(20000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status} on ${endpoint}`);
       const json = await res.json();
       if (json.code && json.code !== 200) {
         const err = new Error(`${json.message || json.msg || 'request failed'} (code ${json.code}) on ${endpoint}`);
         if (json.code === 301 || json.code === -462) err.auth = true;
+        if (RATE_CODES.has(json.code)) err.rate = true;
         throw err;
       }
       return json;
     } catch (err) {
       if (attempt >= retries || err.auth) throw err;
-      await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      await sleep(err.rate ? 4000 * (attempt + 1) : 700 * (attempt + 1));
+    }
+  }
+}
+
+/**
+ * GET a legacy `/api/...` endpoint and return the decoded json.
+ *
+ * The weapi POSTs above are the documented-ish path, but they are also the first
+ * thing netease throttles: when `/weapi/cloudsearch/pc` answers 405, the plain GET
+ * `/api/cloudsearch/pc` and `/api/search/suggest/web` still answer 200. Same cookie,
+ * no weapi envelope, one flat query string.
+ */
+export async function apiGet(path, params = {}, { retries = 2, timeout = 20000 } = {}) {
+  const qs = new URLSearchParams(params).toString();
+  const url = `https://music.163.com${path}${qs ? `?${qs}` : ''}`;
+  for (let attempt = 0; ; attempt++) {
+    await throttle();
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, Referer: 'https://music.163.com/', Cookie: cookieHeader() },
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} on ${path}`);
+      const json = await res.json();
+      if (json.code && json.code !== 200 && json.code !== 404) {
+        const err = new Error(`${json.message || json.msg || 'request failed'} (code ${json.code}) on ${path}`);
+        if (json.code === 301 || json.code === -462) err.auth = true;
+        if (RATE_CODES.has(json.code)) err.rate = true;
+        throw err;
+      }
+      return json;
+    } catch (err) {
+      if (attempt >= retries || err.auth) throw err;
+      await sleep(err.rate ? 4000 * (attempt + 1) : 700 * (attempt + 1));
+    }
+  }
+}
+
+/** POST a legacy `/api/...` endpoint (form body, no weapi envelope). */
+export async function apiPost(path, params = {}, { retries = 1, timeout = 20000 } = {}) {
+  const body = new URLSearchParams({ ...params, ...(csrf ? { csrf_token: csrf } : {}) }).toString();
+  for (let attempt = 0; ; attempt++) {
+    await throttle();
+    try {
+      const res = await fetch(`https://music.163.com${path}`, {
+        method: 'POST',
+        headers: {
+          'User-Agent': UA,
+          Referer: 'https://music.163.com/',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: cookieHeader(),
+        },
+        body,
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} on ${path}`);
+      const json = await res.json();
+      // 401 here is netease's own "专辑下架或版权锁定", not a session problem.
+      if (json.code && json.code !== 200 && json.code !== 401) {
+        const err = new Error(`${json.message || json.msg || 'request failed'} (code ${json.code}) on ${path}`);
+        if (json.code === 301 || json.code === -462) err.auth = true;
+        if (RATE_CODES.has(json.code)) err.rate = true;
+        throw err;
+      }
+      return json;
+    } catch (err) {
+      if (attempt >= retries || err.auth || err.rate) throw err;
+      await sleep(700 * (attempt + 1));
     }
   }
 }

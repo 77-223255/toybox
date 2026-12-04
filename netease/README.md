@@ -90,6 +90,11 @@ node ncm-cli.mjs artist 5285 --top 10
 node ncm-cli.mjs playlist 18436577369      # 歌单 + 曲目
 node ncm-cli.mjs songs 22654756 22654754   # 批量详情（含 popularity）
 node ncm-cli.mjs lyrics 22654754           # 歌词 + 翻译
+node ncm-cli.mjs match --file tracks.json  # 曲目 → 网易云 id（跨平台搬歌单的核心）
+node ncm-cli.mjs artist-albums 22394       # 歌手全部专辑（带 id）
+node ncm-cli.mjs album-sublist             # 我收藏的专辑
+node ncm-cli.mjs album-sub 408947755       # 收藏专辑
+node ncm-cli.mjs like 1954009044           # 点红心（--undo 取消）
 
 node ncm-cli.mjs create "我的新歌单"
 node ncm-cli.mjs add <playlistId> --file ids.json
@@ -132,6 +137,8 @@ node ncm-cli.mjs add <playlistId> --file ids.json
 - 追加的曲目会插到歌单**最前面**（逐首插到第 1 位），所以一次 `add` 一批 ids 出来是**倒序** —— 要正序就先 `clear` 再反序 `add`
 - 接口有节流，默认请求间隔 180ms（`NCM_MIN_INTERVAL_MS`）
 - 不提供删除歌单接口（避免误删）
+- 搜索按 IP 限流，且不同接口不同命：POST `weapi/cloudsearch` 会被 405，GET `/api/cloudsearch` 与 `/api/search/suggest/web` 仍然可用，`search` 会自动走阶梯并在返回里标明 `rung`
+- 红心没有批量接口，约 20 次后被限流；往「我喜欢的音乐」批量加歌会被风控撤销（`code 524`）
 
 ## License
 

@@ -7,7 +7,8 @@
 //
 // Run `node ncm-cli.mjs help` for the full list.
 import fs from 'node:fs';
-import { api, authed, norm, chunk, SESSION_FILE } from './ncm.mjs';
+import { api, apiGet, apiPost, authed, norm, chunk, SESSION_FILE, RATE_HINT } from './ncm.mjs';
+import { search as searchLadder, resolve, brief } from './match.mjs';
 
 const TYPES = { song: 1, album: 10, artist: 100, playlist: 1000 };
 const SEARCH_KEYS = { 1: 'songs', 10: 'albums', 100: 'artists', 1000: 'playlists' };
@@ -72,7 +73,11 @@ const cmd = {
       commands: {
         auth: 'who is logged in (no args)',
         me: 'account + own playlists',
-        'search <query>': '--type song|album|artist|playlist  --limit 10',
+        'search <query>': '--type song|album|artist|playlist  --limit 10  (walks GET fallbacks when throttled)',
+        'match --file tracks.json': 'resolve tracks (playlists/ shape) to song ids; --limit 12 --add <playlistId>',
+        'like <songId...>': 'heart songs; --undo unhearts. ~20 in a row, then netease throttles',
+        'artist-albums <artistId>': 'an artist discography (album ids) — the cheap way to find albums',
+        'album-sub <albumId...>': 'save albums to the library; `album-sublist` lists them',
         'songs <id...> | --file ids.json': 'song details incl. popularity',
         'album <albumId> [--tracks]': 'album meta + track list',
         'artist <artistId> [--top 20]': 'artist meta + top songs',
@@ -122,13 +127,17 @@ const cmd = {
     if (!t) die(`--type must be one of ${Object.keys(TYPES).join(', ')}`);
     const limit = Number(flags.limit || 10);
     const offset = Number(flags.offset || 0);
-    // cloudsearch ranks better; /search/get finds a few albums cloudsearch drops.
-    let r = await api('/cloudsearch/pc', { s: query, type: t, limit, offset, total: true });
-    if (!r.result || !(r.result[SEARCH_KEYS[t]] || []).length) {
-      r = await api('/search/get', { s: query, type: t, limit, offset, total: true });
+    // The ladder in match.mjs walks POST → GET → suggest, and remembers which rung
+    // worked, so a throttled session does not pay the cooldown once per track.
+    let raw;
+    let rung;
+    try {
+      ({ items: raw, rung } = await searchLadder(query, { type, limit, offset }));
+    } catch (err) {
+      die(err.message, err.rate ? { hint: RATE_HINT } : undefined);
     }
     const key = SEARCH_KEYS[t];
-    const items = (r.result && r.result[key]) || [];
+    const items = raw || [];
     const shaped =
       type === 'song'
         ? items.map(norm.track)
@@ -148,8 +157,146 @@ const cmd = {
                 trackCount: p.trackCount,
                 creator: p.creator ? p.creator.nickname : null,
               }));
-    const total = r.result && (r.result[`${key}Count`] ?? r.result[`${key}Total`]);
-    return { ok: true, query, type, total: total ?? shaped.length, items: shaped };
+    const total = raw ? items.length : 0;
+    return { ok: true, query, type, rung, total: total ?? shaped.length, items: shaped };
+  },
+
+  /**
+   * Resolve a list of tracks to song ids — the step between `playlists get` and `add`.
+   *
+   * stdin: [{ name, artists: [..] }]  |  { tracks: [..] }  |  { ids: [..] }
+   */
+  async match({ args, flags }) {
+    const raw = flags.file && flags.file !== '-'
+      ? JSON.parse(fs.readFileSync(flags.file, 'utf8'))
+      : JSON.parse(fs.readFileSync(0, 'utf8'));
+    const list = (Array.isArray(raw) ? raw : raw.tracks || raw.songs || [])
+      .filter((t) => t && t.name)
+      .map((t) => ({
+        name: String(t.name),
+        artists: t.artists ? (Array.isArray(t.artists) ? t.artists.map((a) => a.name ?? a) : [t.artists]) : [t.artist].filter(Boolean),
+        album: t.album?.name ?? t.album ?? undefined,
+        durationMs: t.durationMs ?? t.duration ?? undefined,
+        sourceId: t.id ?? undefined,
+      }));
+    if (!list.length) die('match needs tracks (each with a name)');
+
+    const limit = Number(flags.limit || 12);
+    const out = await resolve(list, {
+      limit,
+      onEach: flags.verbose
+        ? (row, n) => console.log(`${n.matched + n.unmatched}/${list.length} ${row.ok ? 'ok  ' : 'miss'} ${row.name} → ${row.match ? row.match.name + ' (' + row.match.id + ')' : '-'}`)
+        : undefined,
+    });
+
+    const songs = out.matched.map((r) => ({ ...brief(r.match), sourceId: r.sourceId, score: r.score }));
+    const result = {
+      ok: true,
+      requested: list.length,
+      matched: songs.length,
+      unmatched: out.unmatched.length,
+      songs,
+      // A miss is only actionable with the best candidate and its score attached.
+      misses: out.unmatched.map((r) => ({
+        name: r.name,
+        artists: r.artists,
+        album: r.album,
+        reason: r.reason,
+        best: r.match ? { ...brief(r.match), score: r.score } : null,
+      })),
+    };
+
+    if (flags.add) {
+      const pid = String(flags.add);
+      const ids = [...new Set(songs.map((s) => s.id))];
+      const before = await playlistFull(pid);
+      const have = new Set(before.tracks.map((t) => t.id));
+      const fresh = ids.filter((id) => !have.has(id));
+      if (fresh.length) {
+        for (const part of chunk(fresh.reverse(), 200)) {
+          await api('/playlist/manipulate/tracks', {
+            op: 'add',
+            pid,
+            trackIds: JSON.stringify(part),
+            imme: 'true',
+          });
+        }
+      }
+      const after = await playlistFull(pid);
+      Object.assign(result, {
+        playlist: { id: pid, added: fresh.length, skipped: ids.length - fresh.length, trackCount: after.trackCount },
+      });
+    }
+
+    if (flags.out) fs.writeFileSync(flags.out, JSON.stringify(result, null, 2));
+    return result;
+  },
+
+  /** Heart (or unheart) songs. Netease starts refusing after ~20 in a row. */
+  async like({ args }) {
+    requireAuth();
+    const undo = args.includes('--undo');
+    const ids = args.filter((a) => !a.startsWith('--'));
+    if (!ids.length) die('like needs at least one song id (--undo to unheart)');
+    const acc = await api('/nuser/account/get');
+    const uid = String(acc.profile?.userId ?? '');
+    const sent = [];
+    for (const id of ids) {
+      const r = await apiGet('/api/radio/like', { alg: 'itembased', trackId: id, like: undo ? 'false' : 'true', time: '3' }, { retries: 0 });
+      sent.push({ id, code: r.code, playlistId: r.playlistId });
+    }
+    const after = uid ? await apiGet('/api/song/like/get', { uid }).catch(() => ({})) : {};
+    return { ok: true, liked: !undo, count: sent.length, responses: sent, likelistSize: (after.ids || []).length || undefined };
+  },
+
+  /** Every album of an artist, with ids — one call per 100 albums, not throttled like search. */
+  async 'artist-albums'({ args }) {
+    const id = args[0];
+    if (!id) die('artist-albums needs an artist id');
+    const out = [];
+    for (let page = 0, more = true; more && page < 20; page++) {
+      const r = await apiGet(`/api/artist/albums/${id}`, { limit: 100, offset: page * 100 });
+      const list = r.hotAlbums || [];
+      out.push(...list.map((a) => ({
+        id: String(a.id),
+        name: a.name,
+        year: a.publishTime ? new Date(a.publishTime).getFullYear() : null,
+        trackCount: a.size ?? null,
+      })));
+      more = Boolean(r.more) && list.length === 100;
+    }
+    return { ok: true, artistId: String(id), count: out.length, albums: out };
+  },
+
+  /** Albums already saved to the library. */
+  async 'album-sublist'({ flags }) {
+    requireAuth();
+    const out = [];
+    for (let page = 0, more = true; more && page < 60; page++) {
+      const r = await apiGet('/api/album/sublist', { limit: 100, offset: page * 100 });
+      const list = r.data || [];
+      out.push(...list.map((a) => ({
+        id: String(a.id),
+        name: a.name,
+        artists: (a.artists || []).map((x) => x.name),
+        trackCount: a.size ?? null,
+      })));
+      more = Boolean(r.hasMore) && list.length === 100;
+    }
+    return { ok: true, count: out.length, albums: out };
+  },
+
+  /** Save albums to the library (idempotent-ish: re-saving an album re-adds it). */
+  async 'album-sub'({ args, flags }) {
+    requireAuth();
+    const ids = flags.file ? readIdFile(flags.file) : args;
+    if (!ids.length) die('album-sub needs album ids');
+    const sent = [];
+    for (const id of ids) {
+      const r = await apiPost('/api/album/sub', { id }, { retries: 0 }).catch((e) => ({ code: 'error', message: e.message }));
+      sent.push({ id, code: r.code, message: r.message });
+    }
+    return { ok: true, requested: ids.length, saved: sent.filter((s) => s.code === 200).length, responses: sent };
   },
 
   async songs({ args, flags }) {
