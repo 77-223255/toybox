@@ -170,15 +170,26 @@ const cmd = {
     const raw = flags.file && flags.file !== '-'
       ? JSON.parse(fs.readFileSync(flags.file, 'utf8'))
       : JSON.parse(fs.readFileSync(0, 'utf8'));
+    // A payload may carry the artist/album once at the top (bandcamp album pages,
+    // hand-written lists) instead of on every track — inherit it rather than
+    // handing every track an empty artist, which no scoring path can rescue.
+    const albumArtist = raw.artist ?? raw.artists ?? null;
+    const albumName = raw.album ?? null;
     const list = (Array.isArray(raw) ? raw : raw.tracks || raw.songs || [])
       .filter((t) => t && t.name)
-      .map((t) => ({
-        name: String(t.name),
-        artists: t.artists ? (Array.isArray(t.artists) ? t.artists.map((a) => a.name ?? a) : [t.artists]) : [t.artist].filter(Boolean),
-        album: t.album?.name ?? t.album ?? undefined,
-        durationMs: t.durationMs ?? t.duration ?? undefined,
-        sourceId: t.id ?? undefined,
-      }));
+      .map((t) => {
+        const own = t.artists
+          ? Array.isArray(t.artists) ? t.artists.map((a) => a.name ?? a) : [t.artists]
+          : [t.artist].filter(Boolean);
+        const artists = own.length ? own : albumArtist ? (Array.isArray(albumArtist) ? albumArtist.map((a) => a.name ?? a) : [albumArtist]) : [];
+        return {
+          name: String(t.name),
+          artists,
+          album: t.album?.name ?? t.album ?? albumName ?? undefined,
+          durationMs: t.durationMs ?? t.duration ?? undefined,
+          sourceId: t.id ?? undefined,
+        };
+      });
     if (!list.length) die('match needs tracks (each with a name)');
 
     const limit = Number(flags.limit || 12);
