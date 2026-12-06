@@ -15,8 +15,8 @@
 //     └ tr > td → 列表 / 帖子 / 评论（td.default / .comment / .commtext / .comhead）
 //   首页标题：.title / .titleline > a；元信息：.subtext
 
-const STORAGE_KEY = 'hn-hider-enabled';
-const STYLE_ID = 'hn-hider-style';
+const STORAGE_KEY = HUSH_KEYS.hn;
+const STYLE_ID = 'hush-hn-style';
 
 const HN_ORANGE = '#ff6600'; // 标志性橙色，保留
 const HN_ORANGE_TEXT = '#ff8a3d'; // 深色底上更易读的橙色（评论链接）
@@ -156,12 +156,8 @@ function disable() {
   removeStyle();
 }
 
-async function getConfig() {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(STORAGE_KEY, (result) => {
-      resolve(result[STORAGE_KEY] || { enabled: true });
-    });
-  });
+function getConfig() {
+  return readHushConfig(STORAGE_KEY);
 }
 
 // 先挂样式（默认开启），避免深色晚一拍造成闪白；随后读到关闭再摘掉。

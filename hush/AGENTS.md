@@ -1,43 +1,11 @@
 # AGENTS.md — 给未来修改此插件的 agent
 
-## 背景
-
-这是一个仅个人使用的 Chrome 扩展（Manifest V3），目前管两个互不相干的站点，
-靠 popup 里两个不同颜色的磁贴分别开关：
-
-1. **网易云音乐** Linux WebPlayer（`https://music.163.com/st/webplayer`）：
-   隐藏部分 UI + **Apple Music 深色主题** + 全屏播放页精简 + **方向键控制播放**，
-   逻辑全在 `src/netease/`（按职责拆成 theme / ui / backdrop / player / boot）。
-2. **Hacker News**（`news.ycombinator.com`）：深色主题 + 整体调大字号（含评论），
-   保留品牌橙，逻辑全在 `src/hn.js`。
-
-原来还有第 4 个磁贴（金 = Codeforces 复古暖色深色主题），用户要求**去掉**，
-`src/codeforces.js`、manifest 条目、popup 金色磁贴与 `cf-hider-enabled` key 都已删；
-不要再加回来（用户还要用 Codeforces，只是不要这个主题了）。
-
-原来还有蓝色磁贴（X / Twitter：隐藏「为你推荐」+ 白天 9:00–21:00 封锁），
-用户要求**全部去掉**：`src/x.js`、`tools/diagnose-x.js`、manifest 条目、
-popup 蓝色磁贴与 `x-hider-enabled` key 都已删；不要再加回来，也不要恢复任何 X 相关注入。
-
-曾经有过一版**无损音质**（`src/quality.js`：主世界劫持播放地址响应，改成
-`level=lossless&encodeType=flac`）。用户明确**不要**了 —— 整个 `src/quality.js`、
-manifest 里的 `world: MAIN` 条目、原来 `postMessage` 的联动都已删（v6.2.1）；
-不要再加回来，也不要恢复任何拦截播放地址 / 改音质档位的逻辑。
-
-网易云网站是 React SPA，登录后才有完整侧边栏；
-**静态 curl / headless dump-dom 拿不到侧边栏 DOM**（未登录时只返回空壳），
-不要基于静态抓取写选择器。
-
-调试网易云时的可行做法（已验证）：用**独立 user-data-dir 拷贝一份已登录的 chromium profile**
-（`Local State` + `Default/{Cookies,Preferences,Local Storage,Session Storage}`），
-带上 `--password-store=gnome-libsecret --remote-debugging-port=NNNN` 启一个 headless 实例，
-再用 CDP（`Runtime.evaluate`）读真实 DOM / 跑脚本；不要动用户正在用的那个实例。
-
 ## 文件结构
 
 ```
 src/                     扩展源码（chromium 打包目录）
-src/netease/theme.js     网易云：色板 / design tokens / 皮肤样式表（SKIN_CSS）/ 深浅切换
+src/netease/util.js      纯函数 + 常量（hex、clamp、observerStale、缩略图、存储 key）
+src/netease/theme.js     网易云：色板 / design tokens / 皮肤样式表 skinCss() / 深浅切换
 src/netease/ui.js        网易云：中文 UI → 英文、隐藏 tab 与徽标（纯 DOM 改写，幂等）
 src/netease/backdrop.js  网易云：amlbg 背景接线（封面 → 动画 mesh）+ 从封面采进度条颜色
 src/netease/player.js    网易云：全屏判定 / 热区显隐 / Esc 退出 / 方向键控制
@@ -45,13 +13,13 @@ src/netease/boot.js      网易云：入口，开关、生命周期、SPA 变更
 src/hn.js                Hacker News：注入深色主题 + 调大字号（保留品牌橙）
 src/popup.html / popup.js  弹窗：上下两个无文字 ON/OFF 磁贴，撑满 popup、中间 1px 细线分割
                          （红=网易云，橙=HN）；加站点就往 body 里追加一个 .tile
-src/manifest.json        MV3（version 7.1.0）；两个 content_scripts：
-                         music.163.com → vendor/amlbg.js + netease/{theme,ui,backdrop,player,boot}.js
-                         （同一个 isolated world，按顺序加载、共享全局作用域），
-                         news.ycombinator.com → hn.js；
+src/manifest.json        MV3（版本以 manifest 为准，当前 7.4.0）；两个 content_scripts：
+                         music.163.com → vendor/amlbg.js + netease/{omarchy-theme,util,theme,ui,
+                         backdrop,player,boot}.js（同一个 isolated world，按顺序加载、
+                         共享全局作用域），news.ycombinator.com → netease/util.js + hn.js；
                          无 web_accessible_resources（v5.0.0 已随 Systems Approach 移出而删掉）；
-                         action 图标用 icons/icon48.png
-src/icons/*              图标（16/48/128 + svg）
+                         action 图标用 icons/icon16/32.png，扩展图标用 16/32/48/128
+src/icons/*              图标产物 png（16/32/48/128）；源文件在 tools/icons/icon.svg
 ~/.local/share/hush/     扩展签名私钥 hush.pem —— 决定扩展 ID，千万别丢；
                          不入库（公开仓库），用 HUSH_KEY 可改路径
 hush.crx / hush.zip      本地打包产物（**不入库**，见 .gitignore）
@@ -61,12 +29,16 @@ tools/diagnose.js        网易云失灵诊断脚本（在 Console 粘贴运行�
 tools/diagnose-netease.js 网易云完整诊断（可对比插件开 / 关两种 DOM，输出自动复制）
 tools/audit-selectors.js 网易云选择器命中率审计（四种页面各跑一次）
 tools/inspect-fullscreen.js 全屏播放页状态探针（封面 / 背景 / 类名尺寸）
-tools/README.md          上面几个诊断脚本的用法说明
+tools/README.md          上面几个诊断脚本 + 生成器的用法说明
+tools/gen-icons.sh       图标生成（16/32 走简化分支）
+tools/gen-popup-art.py   popup 网易云磁贴底图（从本机壁纸裁一条色带）
+theme-sync.sh            把当前 Omarchy 主题色写进 netease/omarchy-theme.js（pack.sh 会先跑）
+src/netease/omarchy-theme.js / src/assets/tile-color.jpg   **生成物**（前者入库当兜底）
 ```
 
 ### 网易云部分的代码约定（v6.6.3 起）
 
-- `src/netease/` 里的 5 个文件由 manifest 按 `theme → ui → backdrop → player → boot` 顺序
+- `src/netease/` 里的 7 个文件由 manifest 按 `omarchy-theme → util → theme → ui → backdrop → player → boot` 顺序
   注入**同一个 isolated world**，共享全局作用域（所以 `const` 名不能跨文件重复；
   代价是不能用 ES module，也不要引入打包器）。
 - **分层**：`theme` 只管样式与 token，`ui` 只做纯 DOM 文案改写，`backdrop` 只管 amlbg，
@@ -77,28 +49,17 @@ tools/README.md          上面几个诊断脚本的用法说明
 - **SPA 调度**：任何 DOM 变化都 `MutationObserver` → 400ms 节流 → `syncUi()`；
   不要在里面做 O(全站) 的重活（`renameGeneric()` 已经跑过全站选择器）。
 - **历史命名对照**（迁移时改过，读老 issue / 老 commit 时用得上）：
-  `SIDEBAR_CSS → SKIN_CSS`、`applyHidden → applySkin`、`netease-hider-style → hush-skin`、
+  `SIDEBAR_CSS → skinCss()`、`applyHidden → applySkin`、`netease-hider-style → hush-skin`、
   `albumBgActive/applyAlbumBgActive/setAlbumBgActive → vinylActive/applyVinylActive/scheduleVinylActive`、
   `renameItems → applyRenames`、`startVinylBarWatcher → startHotZones`、`hideHoverChrome → hideChrome`。
-  存储 key 仍是 `netease-hider-enabled` / `netease-hider-mirror`（改了会丢用户设置）。
+  存储 key 的唯一来源是 util.js 的 `HUSH_KEYS`（`netease-hider-enabled` / `hn-hider-enabled`），
+  `netease-hider-mirror` 是同源 localStorage 镜像；改名会丢用户设置。
 
 ## 图标
 
-`src/icons/icon.svg` 是唯一源文件：**彩色渐变圆角方块**（v6.3.1 起）。
-图案来自用户的一张照片 `~/Pictures/20250913_Mac.png`（6016×3900 的蓝→红→橙→青渐变）：
-**裁中间的正方形**（`-crop 3900x3900+1058+0`），缩到 512×512、JPEG q92 后
-**base64 嵌进 `icon.svg` 的 `<image>`**，外面套 `rx=28`（约 22%）的圆角裁切。
-之所以嵌进 SVG：源文件只有一个、不依赖仓库里再放一张位图，且 rsvg-convert 能直接重建。
-没有字母/图形，不做压暗。修改后（换图 / 改裁切 / 改圆角）用 rsvg-convert 重新生成三个 PNG：
-
-```bash
-cd src/icons
-rsvg-convert -w 16  -h 16  icon.svg -o icon16.png
-rsvg-convert -w 48  -h 48  icon.svg -o icon48.png
-rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
-```
-
-不要只改 PNG 不改 SVG，也不要只改 SVG 不重新生成 PNG。
+`tools/icons/icon.svg` 是唯一源文件（`src/icons/` 只放产物 png）：**亮蓝玻璃圆角方块**。
+图案来自用户的一张照片 `~/Pictures/TheBlueOne_Mac.png`（蓝天 + 云）的方形裁切：
+重新生成一律用 `./tools/gen-icons.sh`（见上面的图标条目）。
 
 ## 选择器策略（为什么这样写）
 
@@ -124,7 +85,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 **搜索框**：`.searchbox` 是未混淆类名（在顶部栏 / 内容区均有）。它的默认样式是
    `background-color:transparent` + 粉紫渐变 `::after` 描边环（`--s14tpfr6-1/7`）。
-   深灰主题下要强制深灰底、去掉渐变、加中性描边，用 `SKIN_CSS` 里的
+   深灰主题下要强制深灰底、去掉渐变、加中性描边，用 `skinCss()` 里的
    `html body .searchbox.searchbox{...!important}`（重复类名提高优先级，压过
    `.SearchWrapper_xxx .searchbox`）。
 
@@ -151,15 +112,15 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
     浮层 `BG_ELEVATED=#2c2c2e` < tooltip `BG_TOOLTIP=#3a3a3c`；
   - `ACCENT_OVERRIDES`：Apple Music 红 `#fa2d48`（`ACCENT_HEX` / `ACCENT_FILL`）
     → `colorPrimary1..8`、`colorSecondary1_1/1_2`、`colorFunction11/12`、`colorSidebar9..12`；
-  - 实心按钮 / 播放键：`ACCENT_TEXT_ON_FILL=#ffffff`（红底白字，见 `SKIN_CSS` 的
-    `.cmd-button-surface-pri` / `playorPauseIconStyle` 规则）；
+  - 实心按钮：**半透白玻璃 + 白字**（`cmd-button-surface-pri`，不吃强调色）；
+    播放键图标白色；tab 下划线是白渐变 —— 强调色只管图标 / 列表徽标 / hover / 浮层；
 - **全屏页 token 覆盖**：全屏播放页 `VinylPageContainer` 会用专辑主色在**容器上**
   重定义整套 `color*` token（`:root` 盖不过它：CSS 变量就近继承）。所以
-  `vinylTokenCss()` 把 `THEME_TOKENS` 再写一份到
-  `[class*="VinylPageContainer"],#root,body`（`!important`）。
+  `setThemeStyle()` 把 `THEME_TOKENS` 写成一条规则，选择器是
+  `THEME_SELECTOR = ':root, body, #root, [class*="VinylPageContainer"]'`（`!important`）。
 - **字体**：站点文本字体是一串写死的系统字体栈
   （`-apple-system / Helvetica / PingFang SC / Microsoft YaHei ...`），
-  `SKIN_CSS` 里用 `html body, html body * { font-family: sans-serif !important }`
+  `skinCss()` 里用 `html body, html body * { font-family: sans-serif !important }`
   全部换成通用 `sans-serif`（走浏览器字体设置里的默认值）。
   站点唯一的 webfont 是 `dolphin` / `dolphin-s`（播放量「万/亿/千」数字字体）和
   `desktop-ui-tag-font`，一并换掉即可；**图标是 SVG，不是图标字体，不受影响**，
@@ -180,9 +141,9 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 必要时从站点 JS（`@cloudmusic-desktop` tokens）重新导出 80 个 token 的 dark/default 值，
 替换 `src/netease/theme.js` 里的 `LIGHT_TOKENS` / `DARK_TOKENS`。
 
-改配色只需要动 `src/netease/theme.js` 顶部的 `BG_*` / `ACCENT_*` 常量（`SKIN_CSS` 与
+改配色只需要动 `src/netease/theme.js` 顶部的 `BG_*` / `ACCENT_*` 常量（`skinCss()` 与
 `SURFACE_OVERRIDES` / `ACCENT_OVERRIDES` 都引用它们），以及 `popup.html` 里的
-`background` / `.tile.on` 渐变。
+`#neteaseBtn` 的底色 + `#neteaseBtn.on .paint` 的位图（换彩条改 `tools/gen-popup-art.py`）。
 
 ## Hacker News 深色 + 大字号（`src/hn.js`）
 
@@ -202,7 +163,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 
 ## 网易云：JS 侧改动（改名 / 文字隐藏 / 全屏封面）
 
-`SKIN_CSS` 只能“隐藏/换肤”，改不了文字，所以下面几件在 JS 里做，统一挂在一个
+`skinCss()` 只能“隐藏/换肤”，改不了文字，所以下面几件在 JS 里做，统一挂在一个
 `MutationObserver`（`document.documentElement`，childList+subtree，400ms 节流）上，
 回调跑 `applyRenames()`（幂等，只在值变化时写）：
 
@@ -210,7 +171,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   `#myFavorite→COLLECTION`；配套 CSS 加 `text-transform:uppercase` / `letter-spacing`，
   隐藏 `IconWrapper` 与心形装饰。分组标题「创建的歌单」由 `SIDEBAR_GROUP_RENAME` 改成
   `PLAYLISTS`（保留后面的数字），用 `replaceTextDeep()` 限定深度替换文本节点。
-- **收藏按钮：只藏底栏**：用户要收藏专辑 / 歌曲，所以 `SKIN_CSS` 里
+- **收藏按钮：只藏底栏**：用户要收藏专辑 / 歌曲，所以 `skinCss()` 里
   `[title="收藏"]` / `[title="取消收藏"]` / `.collect-btn` **全局都不隐藏**；
   `button:has(.cmd-icon-collect)` 与 `[title="收藏到歌单"]` 前面加了
   `[class*="DefaultBarWrapper"]` / `[class*="VinylPageBarWrapper"]` 限定，
@@ -231,10 +192,10 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 - **进度条上的「高潮」标记点已隐藏**（用户要求）：站点在 `StyledSliderContainer` 里有一个
   `.dots` 容器，里面是 `.chorus-mark`（`ChorusMarkDot_c1xsqzfc`）；普通底栏
   （`slider-default`，即“外部页面”的底栏）与全屏底栏（`slider-vinyl`）各一个。
-  `SKIN_CSS` 里用 `html body .dots .chorus-mark, html body [class*="ChorusMark"]{display:none}`
+  `skinCss()` 里用 `html body .dots .chorus-mark, html body [class*="ChorusMark"]{display:none}`
   一并隐藏，**别把 `.dots` / 整个滑块隐藏**（那会把进度条本体也藏掉）。
 
-**全屏封面**（逻辑在 `player.js`，CSS 在 `theme.js` 的 `SKIN_CSS`）：
+**全屏封面**（逻辑在 `player.js`，CSS 在 `theme.js` 的 `skinCss()`）：
 - 歌曲全屏封面 `VinylCoverContainer`、播客（声音）全屏封面 `VoiceCoverContainer`
   （内层是 `.cover`）。两者都做：居中、`min(56vh,56vw)`、静止、随底栏移动（底栏滑出 `-6vh`，
   隐藏回正）。JS 里 `COVER_SELECTOR` 同时选中两种封面，`IntersectionObserver` 逐个观察，
@@ -279,7 +240,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
     只用站点自己的全屏**做对照也是 30ms 一帧——所以剩下那一帧重绘是站点自己的，
     我们能做的是把它藏在淡出后面，而不是消灭它。
 
-**全屏底栏自动隐藏**（`startVinylBarWatcher` + `SKIN_CSS` 末尾规则）：
+**全屏底栏自动隐藏**（`startHotZones()` + `skinCss()` 末尾规则）：
 - 两个 `<html>` 类（**不要**用 `body.vinyl-mode`：鼠标移到左上角退出按钮时站点会摘掉它，
   一摘掉旧规则就全失效，底栏于是被“唤醒”）：
   - `hush-vinyl-active`：由 `scheduleVinylActive`（封面可见 = 全屏）维护；
@@ -313,16 +274,25 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 所有玻璃面都只用它们，**规则里不要再手抄数值**（历史上就是因为手抄出现了 14/16/20px 三种模糊、
 0.42/0.55/0.58/0.66 四种浓度）：
 
-- `GLASS_FILL` / `GLASS_BLUR` / `GLASS_EDGE_COLOR` / `GLASS_EDGE` / `GLASS_ELEVATION` /
-  `GLASS_SHADOW_LEFT`：底色、模糊、边线色、边线、浮层阴影、左侧抽屉阴影。
+- `GLASS_FILL` / `GLASS_TINT` / `GLASS_BLUR` / `GLASS_EDGE_COLOR` / `GLASS_EDGE` / `GLASS_ELEVATION` /
+  `GLASS_SHADOW_LEFT`：底色、封面色淡染层、模糊、边线色、边线、浮层阴影、左侧抽屉阴影。
+  底色 = `HUSH_THEME.background`（Omarchy 当前主题）+ `glassFillAlpha`，淡染 =
+  `rgba(var(--hush-track-rgb), glassTintAlpha)`；三个 alpha 在 `omarchy-theme.js` 里，
+  **颜色由 `theme-sync.sh` 生成、配方是 Hush 自己的设计参数**，两边分开。
 - `glassRule(selectors, extra)`：玻璃声明块生成器。组件只报选择器，特殊需求（只要上边线、
   抽屉方向阴影、圆角）走 `extra`。**加新玻璃面就用它**，别复制五段声明。
 - `SURFACE_SOFT`（`rgba(255,255,255,.12)`）：侧栏选中胶囊 / 主播放键底色共用。
-- `TRACK_COLOR`（`var(--hush-track-color, #fa2d48)`）：**强调色 = 当前封面色**。
-  进度条、爱心（已喜欢 + 未喜欢）、正在播放的指示图标、音量条、浮层里的 `cmd-slider` 全用它。
+- `TRACK_COLOR` / `TRACK_RGB`（`var(--hush-track-color, #fa2d48)` / `var(--hush-track-rgb, 250,45,72)`）：
+  **强调色 = 当前封面色**。`backdrop.js` 的 `applyTrackColor()` 一次写两个格式：
+  完整 `rgb()` 给填充，分量给 `rgba()`（token 表 / 玻璃淡染要拼透明度）。
+  进度条、爱心、正在播放指示、音量条、浮层 `cmd-slider`、以及 `ACCENT_OVERRIDES` 里
+  全部品牌色 token 都吃它 —— **换歌不需要重写样式表**，var() 自己重解析。
+  黑白 / 淡彩封面往 `HUSH_THEME.accent` 混（`mixTowardThemeAccent`），否则按钮一片灰。
 - `DRAWER_TIME` / `DRAWER_EASE` / `DRAWER_MOTION`：侧栏 / 普通底栏 / 顶栏三条抽屉的动效。
   **右侧播放列表不在此列**（见下）。
 - 全屏相关的 `hush-vinyl-*` 规则一律**不用**玻璃（用户明确要求全屏底栏无玻璃/无模糊）。
+- 网页背景**只有** amlbg 那一层 canvas：纸纹 / 水彩参数都试过、已按用户要求撤掉
+  （"网页里面的不要修改"）。popup 的「水彩」是另一回事（见 popup 那条）。
 
 **右侧播放列表（`cmd-sidesheet`）= 站点原生呈现**：位置、圆角、180ms 滑入/滑出、投影全交还站点，
 我们只把 `.cmd-sidesheet-inner` 换成玻璃（`#page_pc_playlist` 上那层行内 `background` 压成透明）。
@@ -368,22 +338,70 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
      `coverThumbUrl()` 换成 **512y512**（几十 KB）后由**我们自己 `new Image()` + `crossOrigin`**
      加载 —— amlbg 内部会 canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
      加载带 8s 超时，失败不记住 URL（下次还能重试）；
-  3. 参数（v6.6.0 起质量优先，用户插电 + wifi）：`renderScale 1`（不降采样）、
-     `framesPerSecond 30`；颜色是**普通页 / 全屏两套**，见上面「两套颜色参数」；
-  4. 全屏时**不暂停**（背景就是 mesh，暂停会变黑）；只在关掉开关时 `destroy()` 并移除 host。
-- **`SKIN_CSS` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
-  结果 `SKIN_CSS` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
+  3. 参数（v7.3.0，常量都在 `backdrop.js` 文件头）：`renderScale 0.85`、`framesPerSecond 60`、
+     `speed 1.35`、`motion 'exciting'`（颜色参数见 `applyBackdropTuning`）
+     ；
+     颜色是**普通页 / 全屏两套**，见上面「两套颜色参数」；
+     ⚠ `motion:'auto'` 时 amlbg 用 `isBehindLyrics`（我们没设 = false）→ `pinchMix` 恒 0 →
+     顶点着色器 `mix(base, warped, 0)`，**warp/pinch 整个是关的**，只剩 70/90/120 秒一圈的自转
+     （v7.1.0 及之前就是这样，用户感觉「流动很慢」的根因）。`'exciting'` 才打开 pinch，
+     而且 landscape 下 bloom 半径从 160 降到 120（更便宜）；
+  4. **播放联动**（`startPlaybackSync()`）：在播 → 流动，暂停 → `pause()` 冻结。
+     状态判定分三级：`<audio>/<video>.paused` → 播/暂停按钮图标（`cmd-icon-pause` ⇄ `cmd-icon-play`）
+     → 拿不准就当在播。监听是媒体事件捕获阶段 + 按钮 MutationObserver + 1.5s 慢轮询
+     （SPA 换 DOM 后会重新绑定）。冻结时换歌**不换画面**（crossfade 停在中途会是鬼影），
+     存在 `pendingCoverImg` 里，恢复播放时一起换；`resize` / 重新可见时补一次 `renderOnce(0)`
+     （画布尺寸变了会被清空）。全屏时照样冻结 —— 背景暂停不会变黑（最后一帧留在合成层里），
+     `shot-frozen` 实测过；只有关掉开关才 `destroy()` 并移除 host。
+- **`skinCss()` 是模板字符串**：写注释时别用反引号，会把字符串提前截断，
+  结果 `skinCss()` 变成 `NaN`、整张样式表只剩几百字节（曾经踩过：页面看着"半残"，
   所有 `html.hush-vinyl-active` 规则失效）。改完用
-  `node -e` 量一下 `SKIN_CSS` 的长度（正常 ~19.8k，且里面不该有反引号）。
+  `node -e` 量一下 `skinCss()` 的长度（v7.2.0 约 **28.8k**，且里面不该有反引号）。
 - 性能（在用户机器实测：Iris Xe / 2560×1440@180Hz，`EXT_disjoint_timer_query_webgl2`）：
-  这套量级的管线 **≈1–3ms/帧**；15fps 下只占 GPU 0.9–4%，30fps 下 1.8–8%。
-  6.6.0 起跑全分辨率（`renderScale 1`）+ 30fps，1440p 全屏 ≈2ms/帧 → 约 6% GPU，
-  用户是插电台式机场景，这个开销可以接受（画质优先）。
+  这套量级的管线 **≈1–3ms/帧**，与帧率无关（像素量决定）——30fps 约 6% GPU 时间、
+  60fps 约 12%；所以 60fps 时把 `renderScale` 降到 0.85（像素 −28%）≈ 原来 30fps 的 1.4 倍，
+  整层本来就是糊的，肉眼看不出来。暂停冻结 = 0。
+  另一笔账：`backdrop-filter` 的玻璃背后是每帧都在变的 canvas，Chrome 每帧都要重模糊
+  玻璃区域（整条底栏≈3200×156 device px），30→60 一样翻倍；要再省就把 `GLASS_BLUR` 降半径，
+  别在别处另加一层。
   真正的成本不在 shader，而在「别把整页做成半透明再让它每帧重合成」——
   所以卡片/侧栏保持不透明，canvas 单独一层。
 - **不要再**回去用下面这些已被否决的方案：站点自带主色
   （`#VINYL_COVER_ELEMENT_ID` 的内联渐变，本质是近似平均色，发闷发灰）、
   封面全屏 `filter: blur()`、自己 k-means 提 3 色再打 3 个径向渐变（"黑底射灯"，不像 Apple）。
+
+## Omarchy 主题 / 玻璃 / 强调色（v7.2.0）
+
+- `src/netease/omarchy-theme.js` = `HUSH_THEME`（`background` / `foreground` / `accent` + 三个玻璃 alpha）。
+  **颜色是生成物**：`theme-sync.sh` 读 `~/.local/state/omarchy/current/theme/colors.toml` +
+  `theme.name` 写回去，`pack.sh` 打包前自动跑一次；仓库里提交的是 Catppuccin Macchiato 兜底。
+  扩展读不了本地文件（内容脚本无文件权限），所以只能在打包时烤进来 —— 不要试
+  「运行时读主题」这条路（已否决）。
+- 玻璃三件套：`GLASS_FILL`（主题底色 .50）+ `GLASS_TINT`（封面色 .10）/ `GLASS_EDGE`（前景色 .12）。
+  用户要「不要黑玻璃」+「封面色染色但不要太浓」→ 浓度全在 `omarchy-theme.js` 的三个 alpha 里，
+  改一处全站一致；玻璃背后是 `#000` 页面 + mesh，所以底色必须比原来亮，别再改回 `rgba(18,18,20,.55)`。
+- 强调色 = 封面色（`TRACK_COLOR` / `TRACK_RGB`）。主界面品牌色 token（`ACCENT_OVERRIDES`）
+  全部吃 `var(--hush-track-rgb)`，包括播放列表浮层、tab 下划线、列表徽标；**语义色不动**。
+- popup 的材质（用户原话：「每个按钮实际都反映了自己的功能」）：先给站点**默认**的样子，
+  打开后换成我们的处理 —— 网易云 关 = 白底 + 红 logo / 开 = **平面彩色底图 +
+  纯白单色 logo（无玻璃、无模糊、无投影）**；HN 关 = 橙底 + 白 logo / 开 = **黑底 + 橙 logo**。
+  开关动画：两层结构 `.paint`（颜料）+ `.glyph`（logo），就是**整体淡入淡出** ——
+  颜料 `opacity`（`--t-fade` 0.28s）+ logo 交叉淡入/fill 变色（`--t-ink` 0.24s）+ 缩放（`--t-pop` 0.34s）。
+  已试过并否掉的方案，别回头：`clip-path: circle()`（硬边脉冲圆）、
+  羽化遮罩 + `mask-size` 伸缩（收不干净 / 观感怪）、logo 的遮罩「从中心融出来」。
+  被用户否掉的方案，别再回去：亮蓝 logo、铬银/金属渐变（「土」）、
+  径向色块那种彩色（「奇怪」）、把底图压亮的玻璃（「压得有点亮」）、
+  形状玻璃 logo / 玻璃圆盘 + 音符（「处理得不对」）、两种状态 logo 尺寸不一致。
+- 网易云磁贴的 logo 是官方那条（Simple Icons `neteasecloudmusic`，CC0）：
+  off = 白底 + 红色实心整块；on = **平面彩色底图 + 纯白整块 logo**（玻璃方案已否）。
+  **别换回圆润的「♪」**，也别把圆盘单独拆出来做玻璃盘（用户说过「处理得不对」）。
+  **不要给 popup 加设置项** —— 用户明确要「两个大按钮」的极简哲学，
+  所以帧率 / 流动 / 冻结 / 淡染全部写死在代码常量里，不给开关。
+- 图标：源文件是 `tools/icons/icon.svg`（`src/icons/` 只放产物 png）。
+  `Pictures/TheBlueOne_Mac.png` 的方形裁切 + 一层亮蓝玻璃，**不放字母标记**。
+  重新生成一律用 `./tools/gen-icons.sh`：48/128 用完整源，16/32 走简化分支
+  （去斜光带/镜面/内圈、外圈加粗到 6 单位）—— 小尺寸不是把大图缩下去。
+  manifest 里 `icons` 与 `action.default_icon` 都要覆盖 16/32/48/128。
 
 **侧边栏 = 悬浮抽屉**（`hush-sidebar-show`）
 - 站点布局：`#contentContainer`（202px，绝对定位）套在一个
@@ -393,7 +411,8 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   不要用哈希类名）。父容器 0 宽后 `flex:1` 的 `RightContainer` 自然满宽。
 - `#contentContainer` 改 `position:fixed` 当抽屉：`translateX(-104%)` 收起、
   `translateX(0)` 滑出，`z-index:900`，磨砂近黑底 + 右侧阴影。
-- 因为是覆盖层，底色不能太透（会盖在歌单封面/文字上），用 0.94 左右 + blur。
+- 底色与模糊一律来自 `GLASS_*` / `glassRule()`（Omarchy 主题色 + 封面色淡染），
+  不要在这里另写浓度。
 
 **顶栏（返回 + 搜索）= 悬浮条**（`hush-header-show`）
 - 结构：`div:has(> [class*="HeaderRow"])`，高 72px，是 `RightContainer`（flex column）
@@ -432,7 +451,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
   近白 / 近黑像素丢掉，色相做饱和度加权圆平均，S ×1.2（上限 .78）、L 固定 .56；
   纯黑白封面回落平均色。结果由 `applyTrackColor()` 写到 `<html>` 的
   `--hush-track-color`，**换歌即变**（跟着封面 `src` 的 MutationObserver 走）。
-- `SKIN_CSS` 里所有 `[class*="StyledSliderContainer"] .track` 都吃
+- `skinCss()` 里所有 `[class*="StyledSliderContainer"] .track` 都吃
   `background: var(--hush-track-color, 强调色) !important` + `opacity:1 !important`
   （站点给 `.track` 设了 0.7 透明度，一起去掉才是实色）。**不要**再按
   `.slider-vinyl` / `.slider-default` 分成两套颜色。
@@ -471,7 +490,7 @@ rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
 1. 让用户在**已登录**的 WebPlayer 页面 F12 → Console，
    运行 `tools/diagnose.js`，把输出贴回来。
 2. 根据输出确认真实 DOM：栏目 ID 是否还在、类名前缀是否变了。
-3. 修改 `src/netease/theme.js` 里的 `SKIN_CSS` 模板字符串。
+3. 修改 `src/netease/theme.js` 里的 `skinCss()` 模板字符串。
 4. 升 `src/manifest.json` 的 version（如 3.0.0 → 3.1.0）。
 5. 重新打包（见下），覆盖根目录 `hush.crx`，git 提交并推送。
 6. 提醒用户：刷新页面即可（同扩展 ID，拖入新 CRX 直接覆盖，不用先删旧版）。
@@ -494,8 +513,8 @@ rm -f hush.zip && (cd src && zip -qr ../hush.zip .)
 - 必须用 `--pack-extension-key` 指定签名私钥（`$HUSH_KEY` 或
   `~/.local/share/hush/hush.pem`；仓库里的 `keys/` 已被 .gitignore），
   否则每次生成新密钥 → 扩展 ID 变化 → 用户得删旧重装。
-  当前扩展 ID：`kejceeipjofokabmkjplnnbfglglbceg`（v6.1.0 起；旧的
-  `mdldpbdafiofeclcekinhcjgfhcnelcg` 与它的私钥一起丢了，用户已按要求重装）。
+  当前扩展 ID：`jndhkadbocnhdlfpidbcckjboegmhpkp`（由 `~/.local/share/hush/hush.pem` 固定，
+  换私钥才会变；版本号只看 manifest）。
   `pack.sh` 里的 `EXPECTED_ID` 必须与私钥一致，换私钥就同步改它 + README 里的 ID。
   验证方式：解析 CRX3 头里 `sha256_with_rsa.public_key`，其 SHA256 前 16 字节按
   `a`+nibble 映射即得 ID；新包与旧包应一致。

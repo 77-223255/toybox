@@ -8,7 +8,7 @@
 //   1) 换肤：站点自带 design token 主题系统（~80 个 token，dark 场景）。
 //      页面脚本执行前先把 localStorage.currentTheme 写成 "dark"（避免闪白），
 //      再用 <style>!important 把 token 盖成 Apple Music 深色（色板见下面的常量）。
-//      全屏页会在容器上重定义整套 token，所以 vinylTokenCss() 再写一份到容器上。
+//      全屏页会在容器上重定义整套 token，所以主题规则的选择器里并上了那个容器。
 //   2) 隐藏用不到的 UI（侧栏栏目 / logo / 右上角账户区 / 评论 / 已购徽标 /
 //      进度条上的「高潮」小圆点；收藏只在底栏隐藏，VIP 与音质标识保留）
 //   3) 中文 UI → 英文（侧栏栏目、页面 tab、表头、搜索页前缀…）；站点是 SPA，
@@ -29,30 +29,39 @@ const BG_SURFACE = '#1c1c1e'; // 卡片 / 弹窗 / 底部播放栏
 const BG_ELEVATED = '#2c2c2e'; // 菜单 / 浮层 / 侧滑面板
 const BG_TOOLTIP = '#3a3a3c';
 
-// Apple Music 红 #fa2d48
-const ACCENT_HEX = '#fa2d48'; // 高亮：图标 / 进度 / hover / 红心
-const ACCENT_FILL = '250, 45, 72'; // #fa2d48 的 rgba 分片
-const ACCENT_FILL_DEEP = '200, 30, 55'; // #c81e37，实心按钮渐变的深色端
-const ACCENT_TEXT_ON_FILL = '#ffffff'; // 红底上用白字
-// ── 毛玻璃（v6.7.2）：全局只有这一套参数 ──
+// Apple Music 红 #fa2d48（现在只是「还没采到封面色」时的兜底）
+const ACCENT_HEX = '#fa2d48';
+const ACCENT_FILL = '250, 45, 72'; // #fa2d48 的 rgba 分片（兜底用）
+const ACCENT_TEXT_ON_FILL = '#ffffff'; // 强调色底上用白字
+
+// 强调色现在全站都走「当前歌曲封面色」：backdrop.js 采样后写到 <html> 上
+//   --hush-track-color : rgb(r, g, b)   （填充 / 进度条 / 图标）
+//   --hush-track-rgb   : "r, g, b"      （要给 rgba() 拼透明度的地方）
+// 因为 token 表里塞的是 var()，换歌时不用重写样式表，浏览器自己重解析。
+// 还没采到色（首帧 / 封面加载失败 / 黑白封面）才回落到 Apple 红。
+const TRACK_COLOR = `var(--hush-track-color, ${ACCENT_HEX})`;
+const TRACK_RGB = `var(--hush-track-rgb, ${ACCENT_FILL})`;
+
+// ── 毛玻璃（v7.2.0）：全局只有这一套参数 ──
 // 用户要求「各个地方的毛玻璃质感参数要一致」，所以这里定四件套（底色 / 模糊 / 高光边 /
 // 浮起阴影），下面所有玻璃面 —— 侧栏、底栏、搜索框、建议栏、菜单、弹窗、播放列表、
 // 返回键、玻璃按钮 —— 全部引用这几个常量，**不要在规则里再写一次性数值**。
+//
+// v7.2.0：底色不再是「近黑」，改成 Omarchy 当前主题的 background（omarchy-theme.js），
+// 再叠一层极淡的「当前歌曲封面色」平涂 —— 于是玻璃看起来是主题色的玻璃，
+// 而不是一块黑玻璃，还会随封面微微变色（浓度在 omarchy-theme.js 里调，别在这里写死）。
 // 仍然只有一层 backdrop-filter：不加第二层、不加 SVG 噪声，开销最低。
 // 全屏底栏不用玻璃（用户明确要求），所以玻璃规则都限定在非全屏。
-const GLASS_FILL = 'rgba(18, 18, 20, 0.55)'; // 统一的半透底
-const GLASS_BLUR = 'blur(20px) saturate(1.1)'; // 统一的模糊（+ 一点提饱和）
-const GLASS_EDGE_COLOR = 'rgba(255, 255, 255, 0.10)'; // 统一的边线色
+const GLASS_FILL = `rgba(${hexToRgbParts(HUSH_THEME.background)}, ${HUSH_THEME.glassFillAlpha})`;
+const GLASS_TINT = `rgba(${TRACK_RGB}, ${HUSH_THEME.glassTintAlpha})`;
+const GLASS_BLUR = 'blur(20px) saturate(1.12)'; // 统一的模糊（+ 一点提饱和）
+const GLASS_EDGE_COLOR = `rgba(${hexToRgbParts(HUSH_THEME.foreground)}, ${HUSH_THEME.glassEdgeAlpha})`;
 const GLASS_EDGE = '1px solid ' + GLASS_EDGE_COLOR; // 统一的 1px 高光边
-const GLASS_ELEVATION = '0 18px 48px rgba(0, 0, 0, 0.45)'; // 浮层阴影（弹窗 / 菜单 / 建议）
-const GLASS_SHADOW_LEFT = '18px 0 48px rgba(0, 0, 0, 0.45)'; // 左侧抽屉
+// 浮层阴影带一点主题蓝，比纯黑更贴玻璃；左侧抽屉同理
+const GLASS_ELEVATION = `0 18px 48px rgba(${hexToRgbParts(HUSH_THEME.background)}, 0.62)`;
+const GLASS_SHADOW_LEFT = `18px 0 48px rgba(${hexToRgbParts(HUSH_THEME.background)}, 0.62)`;
 // 半透白：侧栏选中胶囊 / 主播放键底色共用一个值
 const SURFACE_SOFT = 'rgba(255, 255, 255, 0.12)';
-// 底栏那条内阴影高光用同一个边线色
-// 强调色统一走「当前歌曲封面色」：backdrop.js 采样后写到 <html> 的 --hush-track-color，
-// 进度条用的就是它。爱心 / 正在播放指示这类图标也全部吃它，换歌即变；
-// 还没采到色（首帧 / 封面加载失败）才回落到 Apple 红。
-const TRACK_COLOR = `var(--hush-track-color, ${ACCENT_HEX})`;
 
 // ── 动效：侧栏 / 普通底栏 / 顶栏三条抽屉共用这一套曲线 + 时长 ──
 // 右侧播放列表用站点自己的 180ms 滑入 / 滑出，我们只改材质。
@@ -62,10 +71,12 @@ const DRAWER_MOTION = `${DRAWER_TIME} ${DRAWER_EASE}`;
 
 // 毛玻璃组件共用同一个声明块：组件只报选择器，质感参数一律来自上面那组常量，
 // 新增玻璃面时不要再手抄一遍数值（否则就会出现「有的 14px、有的 20px」那种不一致）。
+// 底色是一层实色 + 一层「封面色淡染」平涂：淡染的 alpha 为 0 时它就是透明，
+// 所以关掉淡染不需要改任何选择器（改 omarchy-theme.js 的 glassTintAlpha 即可）。
 function glassRule(selectors, extra) {
   return `${selectors} {
     background-color: ${GLASS_FILL} !important;
-    background-image: none !important;
+    background-image: linear-gradient(${GLASS_TINT}, ${GLASS_TINT}) !important;
     backdrop-filter: ${GLASS_BLUR} !important;
     -webkit-backdrop-filter: ${GLASS_BLUR} !important;
     border: ${GLASS_EDGE} !important;
@@ -73,7 +84,12 @@ function glassRule(selectors, extra) {
   }`;
 }
 
-const SKIN_CSS = `
+let skinCssCache = '';
+
+// 惰性构造：开关是关的页面永远不该为这张 40KB+ 的样式表付构建成本（原来在脚本求值时就拼好了）。
+function skinCss() {
+  if (skinCssCache) return skinCssCache;
+  skinCssCache = `
   /* ══════════════════════════════════════════════════════════════
    * Hush · 网易云 WebPlayer 定制皮肤
    * 内容：① 隐藏 / 换肤 ② 布局外科手术（侧栏 / 顶栏 / 底栏收进热区）
@@ -849,6 +865,8 @@ const SKIN_CSS = `
     display: none !important;
   }
 `;
+  return skinCssCache;
+}
 
 
 // 浅色（站点默认 token）——关闭开关时写回，恢复原样。
@@ -1012,50 +1030,46 @@ const SURFACE_OVERRIDES = {
   colorFunction15: BG_TOOLTIP, // tooltip，保留一点层次
 };
 
-// 强调色：Apple Music 红只替换「品牌主色」家族（图标 / 进度 / 红心 / 实心按钮渐变），
-// 语义色（错误红 / 成功绿 / 蓝 / 黄 / 紫）保持站点原样。
+// 强调色：只替换「品牌主色」家族（图标 / 进度 / 红心 / 实心按钮渐变 / 侧栏选中 /
+// tab 下划线 / 列表里的小徽标），语义色（错误红 / 成功绿 / 蓝 / 黄 / 紫）保持站点原样。
+//
+// v7.2.0：不再写死 Apple 红，全部换成一个 var() 引用（--hush-track-rgb）——
+// 于是主界面所有「品牌色」都跟着当前封面走，和进度条 / 爱心是同一个色；
+// 白黑封面色不足时 backdrop.js 的采样器会往主题 accent 混，不会糊成灰。
+// 值里带逗号，所以一律用 `` 模板串拼，不要写成 'rgba(' + TRACK_RGB + ...'。
 const ACCENT_OVERRIDES = {
-  colorPrimary1: `rgba(${ACCENT_FILL},1)`,
-  colorPrimary2: `rgba(${ACCENT_FILL},0.9)`,
-  colorPrimary3: `rgba(${ACCENT_FILL},0.8)`,
-  colorPrimary4: `rgba(${ACCENT_FILL},0.6)`,
-  colorPrimary5: `rgba(${ACCENT_FILL},0.4)`,
-  colorPrimary6: `rgba(${ACCENT_FILL},0.3)`,
-  colorPrimary7: `rgba(${ACCENT_FILL},0.1)`,
-  colorPrimary8: `rgba(${ACCENT_FILL},0.08)`,
-  colorSecondary1_1: `rgba(${ACCENT_FILL},1)`,
-  colorSecondary1_2: `rgba(${ACCENT_FILL_DEEP},1)`,
-  colorFunction11: `rgba(${ACCENT_FILL},1)`,
-  colorFunction12: `rgba(${ACCENT_FILL},1)`,
-  colorSidebar9: `rgba(${ACCENT_FILL},1)`,
-  colorSidebar10: `rgba(${ACCENT_FILL},1)`,
-  colorSidebar11: `rgba(${ACCENT_FILL},1)`,
-  colorSidebar12: `rgba(${ACCENT_FILL},1)`,
+  colorPrimary1: `rgba(${TRACK_RGB},1)`,
+  colorPrimary2: `rgba(${TRACK_RGB},0.9)`,
+  colorPrimary3: `rgba(${TRACK_RGB},0.8)`,
+  colorPrimary4: `rgba(${TRACK_RGB},0.6)`,
+  colorPrimary5: `rgba(${TRACK_RGB},0.4)`,
+  colorPrimary6: `rgba(${TRACK_RGB},0.3)`,
+  colorPrimary7: `rgba(${TRACK_RGB},0.1)`,
+  colorPrimary8: `rgba(${TRACK_RGB},0.08)`,
+  // 实心按钮的渐变两端：原来是「红 → 深红」，现在用同一个色的 100% / 72%
+  colorSecondary1_1: `rgba(${TRACK_RGB},1)`,
+  colorSecondary1_2: `rgba(${TRACK_RGB},0.72)`,
+  colorFunction11: `rgba(${TRACK_RGB},1)`,
+  colorFunction12: `rgba(${TRACK_RGB},1)`,
+  colorSidebar9: `rgba(${TRACK_RGB},1)`,
+  colorSidebar10: `rgba(${TRACK_RGB},1)`,
+  colorSidebar11: `rgba(${TRACK_RGB},1)`,
+  colorSidebar12: `rgba(${TRACK_RGB},1)`,
 };
 
-// 最终主题 = 站点 dark 场景 + 我们的背景/表面 + Apple Music 红
+// 最终主题 = 站点 dark 场景 + 我们的背景/表面 + 封面强调色
 const THEME_TOKENS = Object.assign({}, DARK_TOKENS, SURFACE_OVERRIDES, ACCENT_OVERRIDES);
 
 // 样式节点 id：hush-* 只是 DOM 标记，改名不影响已存的设置
 const SKIN_STYLE_ID = 'hush-skin';
 const THEME_STYLE_ID = 'hush-theme';
-// 存储 key 沿用历史名字（netease-hider-*）：改掉会让用户已有的开关状态丢失
-const STORAGE_KEY = 'netease-hider-enabled';
+// 存储 key 沿用历史名字（netease-hider-*）：改掉会让用户已有的开关状态丢失。
+// 唯一来源在 util.js 的 HUSH_KEYS，这里只是本模块的别名。
+const STORAGE_KEY = HUSH_KEYS.netease;
 // 站点自己的主题偏好 key：页面脚本执行前写成 dark，站点就会直接按深色挂载（不闪白）
 const THEME_KEY = 'currentTheme';
 // 同源 localStorage 镜像：让页面脚本执行前就能同步决定是否进入深色，避免闪白。
 const MIRROR_KEY = 'netease-hider-mirror';
-
-// 站点 imageView 缩略图：thumbnail=40y40 与 param=140y140 两种写法都有，
-// 统一用这一个函数改写尺寸（底栏小封面 200、amlbg 背景 512）。
-const IMG_SIZE_RE = /([?&](?:thumbnail|param)=)(\d+y\d+)/i;
-function imageThumbUrl(src, size) {
-  // 非 http(s) 的图（data: 占位、blob:、带 #fragment 的）不要拼参数，否则直接裂图
-  if (!src || /^(data|blob):/i.test(src) || src.indexOf('#') !== -1) return src;
-  const want = size + 'y' + size;
-  if (IMG_SIZE_RE.test(src)) return src.replace(IMG_SIZE_RE, (m, head, cur) => (cur === want ? m : head + want));
-  return src + (src.indexOf('?') === -1 ? '?' : '&') + 'imageView=&thumbnail=' + want;
-}
 
 // localStorage 在沙箱/禁用第三方 cookie 等情况下会抛异常，统一包一下。
 function lsSet(key, value) {
@@ -1082,6 +1096,11 @@ function tokenDecls(tokens, important) {
 
 // 用 <style> + !important 写主题变量：站点自己也会往 <html> 写行内 token
 // （官方 dark），行内非 important 会被这里的 !important 盖掉，保证永远是我们的主题。
+// 站点在全屏播放页会把整套 color token 重定义在 [class*="VinylPageContainer"] 容器上，
+// 只在 :root 写一遍会被它盖掉 —— 所以同一条规则里并上这个容器。
+// （以前是另一个 <style> + vinylTokenCss() 再抄一遍 80 个 token，等于凭空多 7KB CSS。）
+const THEME_SELECTOR = ':root, body, #root, [class*="VinylPageContainer"]';
+
 function setThemeStyle(tokens) {
   let style = document.getElementById(THEME_STYLE_ID);
   if (!style) {
@@ -1089,7 +1108,7 @@ function setThemeStyle(tokens) {
     style.id = THEME_STYLE_ID;
     (document.head || document.documentElement).appendChild(style);
   }
-  style.textContent = `:root{${tokenDecls(tokens, true)}}`;
+  style.textContent = `${THEME_SELECTOR}{${tokenDecls(tokens, true)}}`;
 }
 
 function clearThemeStyle() {
@@ -1121,20 +1140,12 @@ function applyLightTheme() {
 }
 
 
-// 全屏播放页（VinylPageContainer）会用专辑主色在**容器上**重定义整套 color* token，
-// :root 上的主题盖不过它，于是把我们的 token 再写一遍到容器上（!important），
-// 保证全屏页的按钮 / 文字也是我们的配色。
-// 专辑页的内联渐变已经被设成透明，露出来的是 amlbg mesh，这里只关心 token。
-function vinylTokenCss() {
-  return `[class*="VinylPageContainer"],#root,body{${tokenDecls(THEME_TOKENS, true)}}`;
-}
-
-// 皮肤样式表 + 全屏容器 token，一次性挂到 <head>
+// 皮肤样式表，一次性挂到 <head>（token 由 setThemeStyle 那条规则负责）
 function applySkin() {
   if (document.getElementById(SKIN_STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = SKIN_STYLE_ID;
-  style.textContent = SKIN_CSS + vinylTokenCss();
+  style.textContent = skinCss();
   (document.head || document.documentElement).appendChild(style);
 }
 

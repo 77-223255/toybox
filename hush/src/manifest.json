@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Hush",
-  "version": "7.1.0",
-  "description": "Hush — quiet the noise: declutter the Netease Music WebPlayer with an Apple Music dark theme and arrow-key playback control, and give Hacker News a dark theme with larger type.",
+  "version": "7.4.0",
+  "description": "Hush — quiet the noise: declutter the Netease Music WebPlayer with an Apple Music dark theme, Omarchy-tinted glass, a cover-coloured animated backdrop that flows while playing, and arrow-key playback control; plus a dark Hacker News.",
   "permissions": [
     "activeTab",
     "storage"
@@ -11,6 +11,8 @@
     {
       "js": [
         "vendor/amlbg.js",
+        "netease/omarchy-theme.js",
+        "netease/util.js",
         "netease/theme.js",
         "netease/ui.js",
         "netease/backdrop.js",
@@ -24,6 +26,7 @@
     },
     {
       "js": [
+        "netease/util.js",
         "hn.js"
       ],
       "matches": [
@@ -33,12 +36,16 @@
     }
   ],
   "action": {
-    "default_icon": "icons/icon48.png",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    },
     "default_popup": "popup.html"
   },
   "icons": {
-    "128": "icons/icon128.png",
     "16": "icons/icon16.png",
-    "48": "icons/icon48.png"
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   }
 }

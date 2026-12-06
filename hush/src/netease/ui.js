@@ -198,6 +198,13 @@ const SEARCH_PREFIX_RENAME = [
   ['播单：', 'Show: '], ['播单:', 'Show: '],
 ];
 
+// 13 条前缀合成一条正则，只对「命中了才有事可做」的文本节点动手
+const SEARCH_PREFIX_RE = new RegExp(
+  SEARCH_PREFIX_RENAME.map(([from]) => from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+  'g'
+);
+const SEARCH_PREFIX_MAP = new Map(SEARCH_PREFIX_RENAME);
+
 function renameSearchPage() {
   const root = document.querySelector('#page_pc_search_result');
   if (!root) return;
@@ -205,11 +212,9 @@ function renameSearchPage() {
     for (let i = 0; i < el.childNodes.length; i++) {
       const node = el.childNodes[i];
       if (node.nodeType !== 3) continue;
-      let t = node.textContent;
-      SEARCH_PREFIX_RENAME.forEach(([from, to]) => {
-        if (t.indexOf(from) !== -1) t = t.replace(from, to);
-      });
-      if (t !== node.textContent) node.textContent = t;
+      const t = node.textContent;
+      if (!SEARCH_PREFIX_RE.test(t)) continue;
+      node.textContent = t.replace(SEARCH_PREFIX_RE, (m) => SEARCH_PREFIX_MAP.get(m) || m);
     }
   });
 }
@@ -236,10 +241,21 @@ const GENERIC_SELECTOR =
   'main [class*="Tab"], main [class*="Title"]:not([class*="TitleCell"]), ' +
   'main [class*="TabSection"] button, main .tag .text, main button, h1, h2, h3';
 
+// 「评论 / 收藏者 / 已购」这类隐藏只对**真正的 tab 与徽标容器**生效。
+// 以前是任何命中 GENERIC_SELECTOR 的元素都藏 —— 用户自己的歌单/专辑恰好叫
+// 「评论」「已购专辑」时会被永久隐藏（而且 SPA 复用节点后行内 display:none 会跟着跑）。
+const TAB_SCOPE_SELECTOR =
+  '[role="tab"], [role="tablist"], .cmd-tabs, .cmd-tabs-tab, .tag, .cmd-tag, ' +
+  '[class*="TagWrapper"], [class*="TabSection"], [class*="Tabs"]';
+
+function isTabish(el) {
+  return !!el.closest(TAB_SCOPE_SELECTOR);
+}
+
 function renameGeneric() {
   document.querySelectorAll(GENERIC_SELECTOR).forEach((el) => {
     const text = el.textContent.trim();
-    if (HIDE_TABS_RE.test(text) || HIDE_TAG_RE.test(text)) {
+    if ((HIDE_TABS_RE.test(text) || HIDE_TAG_RE.test(text)) && isTabish(el)) {
       if (el.style.display !== 'none') el.style.display = 'none';
       return;
     }

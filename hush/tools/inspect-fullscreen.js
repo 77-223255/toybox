@@ -32,7 +32,9 @@
   var vinylPage = q('[class*="VinylPageContainer"]');
   var layout = q('[class*="VinylPageLayoutContainer"]');
   var songPage = q('#page_pc_songplay');
-  var coverVar = getComputedStyle(html).getPropertyValue('--hush-album-cover').trim();
+  var trackColor = getComputedStyle(html).getPropertyValue('--hush-track-color').trim();
+  var trackRgb = getComputedStyle(html).getPropertyValue('--hush-track-rgb').trim();
+  var playback = (navigator.mediaSession && navigator.mediaSession.playbackState) || '(n/a)';
 
   var coverVisible = !!(cover && cover.getBoundingClientRect().width > 0);
   var areaRect = coverArea ? coverArea.getBoundingClientRect() : null;
@@ -58,7 +60,9 @@
   L('CoverBackgroundContainer  :', vis(coverBg));
   L('VinylPageContainer        :', vis(vinylPage));
   L('CoverBackgroundContainer::before filter:', coverBg ? getComputedStyle(coverBg, '::before').filter : '(n/a)');
-  L('--hush-album-cover        :', coverVar ? coverVar.slice(0, 140) : '(empty)');
+  L('--hush-track-color         :', trackColor || '(empty)');
+  L('--hush-track-rgb           :', trackRgb || '(empty)');
+  L('mediaSession.playbackState :', playback);
   L('');
   L('--- html/body 上的状态类名 ---');
   L('<html> class :', cls(html) || '(none)');

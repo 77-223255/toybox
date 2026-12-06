@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Hush 图标源文件（唯一源）：
+       Pictures/TheBlueOne_Mac.png 的方形裁切（蓝天 + 云），上面盖一层「亮蓝玻璃」，
+       中间是 Hush 的 H 标记。改图后重新生成 16/48/128 PNG：
+         rsvg-convert -w 16 -h 16 icon.svg -o icon16.png   （48 / 128 同理）
+       设计：不放字母 / 图形标记 —— 图标本身就是「一块盖在蓝天上的亮蓝玻璃」：
+       斜向反光带 + 左上镜面反光 + 底部压深 + 外圈亮边 + 内圈细边。 -->
+  <defs>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="128" height="128" rx="28" ry="28"/>
+    </clipPath>
+    <!-- 斜向玻璃高光：左上亮、右下压深，制造「一块玻璃盖在照片上」的厚度 -->
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="0.34" stop-color="#ffffff" stop-opacity="0.09"/>
+      <stop offset="0.60" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0a1c3d" stop-opacity="0.26"/>
+    </linearGradient>
+    <!-- 左上镜面反光 -->
+    <radialGradient id="specular" cx="0.3" cy="0.16" r="0.62">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 底部压深：让底部收进去，图标不至于「一片亮」 -->
+    <radialGradient id="depth" cx="0.5" cy="1.06" r="0.86">
+      <stop offset="0" stop-color="#0b2a55" stop-opacity="0.46"/>
+      <stop offset="0.66" stop-color="#0b2a55" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#0b2a55" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <image href="data:image/jpeg;base64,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" x="0" y="0" width="128" height="128"
+           preserveAspectRatio="xMidYMid slice"/>
+    <rect width="128" height="128" fill="url(#depth)"/>
+    <rect width="128" height="128" fill="url(#glass)"/>
+    <rect width="128" height="128" fill="url(#specular)"/>
+    <!-- 斜向反光带：一块玻璃上最典型的那条高光 -->
+    <polygon points="-40,96 72,-24 104,-24 -8,96" fill="url(#band)"/>
+    <!-- 玻璃厚度：外圈 1.6px 亮边 + 内圈 1px 细边 -->
+    <rect x="0.9" y="0.9" width="126.2" height="126.2" rx="27.2" ry="27.2"
+          fill="none" stroke="#ffffff" stroke-opacity="0.46" stroke-width="1.6"/>
+    <rect x="2.7" y="2.7" width="122.6" height="122.6" rx="25.5" ry="25.5"
+          fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1"/>
+  </g>
+</svg>

@@ -58,6 +58,24 @@
   log(document.documentElement.getAttribute('style') || '(none)');
 
   // ── 2. html 自定义属性 ───────────────────────────────────
+  // ── 1b. 播放状态信号（v7.2.0：背景「播放才流动」靠它判断） ──
+  log('');
+  log('--- [1b] PLAYBACK STATE (暂停时再跑一遍，两段对比) ---');
+  var media = qa('audio, video');
+  log('  media elements: ' + media.length);
+  media.forEach(function (el, i) {
+    log('    #' + i + ' ' + el.tagName.toLowerCase() + ' paused=' + el.paused +
+        ' ended=' + el.ended + ' src=' + short(el.currentSrc || el.src || '(none)', 70));
+  });
+  qa('button.play-pause-btn, [id="btn_pc_minibar_play"]').forEach(function (b, i) {
+    log('  playBtn #' + i + ' aria-label=' + JSON.stringify(b.getAttribute('aria-label')) +
+        ' title=' + JSON.stringify(b.getAttribute('title')));
+    log('    class=' + short(b.className, 120));
+    log('    innerHTML=' + short(b.innerHTML, 160));
+  });
+  log('  html.class=' + short(document.documentElement.className, 160));
+  log('  body.class=' + short(document.body.className, 160));
+
   log('');
   log('--- [2] :root CUSTOM PROPERTIES (--color*/--hush*) ---');
   var cs = getComputedStyle(document.documentElement);
@@ -178,7 +196,8 @@
     var cimg = cover.querySelector('[class*="CenterImg"]');
     log('  CenterImg              : ' + (cimg ? short(cls(cimg), 90) : 'MISSING'));
     log('  cover img src          : ' + short((cover.querySelector('img') || {}).src, 120));
-    log('  --hush-album-cover     : ' + short(cs.getPropertyValue('--hush-album-cover'), 140));
+    log('  --hush-track-color     : ' + short(cs.getPropertyValue('--hush-track-color'), 40));
+    log('  --hush-track-rgb       : ' + short(cs.getPropertyValue('--hush-track-rgb'), 40));
   }
   if (vinyl) {
     var layout = q('[class*="VinylPageLayoutContainer"]');

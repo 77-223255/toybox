@@ -147,25 +147,52 @@ let headerSpanCache = null;
 let hotZoneHandler = null;
 let hotZoneRaf = 0;
 
+// 路由切换会整块重挂 HeaderRow / 搜索框，而缓存只按视口宽度失效，
+// 于是顶栏热区可能永远停在旧坐标上（只有顶栏叫不出来，很难复现）。
+// 由 boot.js 的 400ms 同步调用：只有「HeaderRow 换了个元素」才作废缓存，
+// 这样热区不会每 400ms 重新强制布局一次。
+let headerRowEl = null;
+
+function syncHeaderSpanTarget() {
+  const el = document.querySelector('[class*="HeaderRow"]');
+  if (el !== headerRowEl) {
+    headerRowEl = el;
+    headerSpanCache = null;
+  }
+}
+
+// 缓存既要防「每帧重扫」（全屏页没有 HeaderRow，永远量不到），
+// 又要防「坐标永久过期」（侧栏展开、返回键后挂载都会让顶栏位移，而元素身份没变）。
+// 所以：量到了缓存 2s，量不到缓存 500ms。一次 getBoundingClientRect 很便宜。
+const HEADER_SPAN_TTL_MEASURED = 2000;
+const HEADER_SPAN_TTL_MISS = 500;
+
 function headerSpan() {
   const w = window.innerWidth;
-  if (headerSpanCache && headerSpanCache.w === w) return headerSpanCache;
+  const ttl = headerSpanCache && headerSpanCache.measured ? HEADER_SPAN_TTL_MEASURED : HEADER_SPAN_TTL_MISS;
+  const fresh = headerSpanCache && w === headerSpanCache.w && Date.now() - headerSpanCache.at < ttl;
+  if (fresh) return headerSpanCache;
   let left = w / 2 - 200;
   let right = w / 2 + 200;
+  let measured = false;
   const sw = document.querySelector('[class*="HeaderRow"] [class*="SearchWrapper"]');
   if (sw) {
     const r = sw.getBoundingClientRect();
     if (r.width > 80) {
       left = r.left;
       right = r.right;
+      measured = true;
     }
   }
   const back = document.querySelector('[class*="HeaderRow"] > [class*="HistoryIconBackground"]');
   if (back) {
     const b = back.getBoundingClientRect();
-    if (b.width > 8) left = Math.min(left, b.left);
+    if (b.width > 8) {
+      left = Math.min(left, b.left);
+      measured = true;
+    }
   }
-  headerSpanCache = { left, right, w };
+  headerSpanCache = { left, right, w, measured, at: Date.now() };
   return headerSpanCache;
 }
 
@@ -183,6 +210,7 @@ function hideChrome() {
     cancelAnimationFrame(hotZoneRaf);
     hotZoneRaf = 0;
   }
+  headerSpanCache = null;
   document.documentElement.classList.remove(VINYL_BAR_CLASS, BAR_CLASS, SIDEBAR_CLASS, HEADER_CLASS);
 }
 

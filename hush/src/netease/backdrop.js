@@ -6,17 +6,38 @@
 // 整页背景：amlbg（vendor/amlbg.js，AGPL-3.0）复刻的 Apple Music 动画背景
 // Apple 的 web 版不是「提取几个主色画渐变」，而是把封面复制成 4 层
 // （125% / 80% / 50% / 25% 视口宽）、各自旋转/公转，再叠 twist 扭曲 +
-// 高斯 bloom + 饱和度 ×2.75，15fps 全在 GPU 上跑。amlbg 就是这个效果的
+// 高斯 bloom + 饱和度 ×2.75，全在 GPU 上跑。amlbg 就是这个效果的
 // WebGL2 复刻（含 pinch mesh、color grade、crossfade、dither），
-// 所以这里**不自己造轮子**，只做三件事：
+// 所以这里**不自己造轮子**，只做四件事：
 //   1) 建一个 fixed canvas 当最底层
 //   2) 换歌时把封面丢给 setCover()
-//   3) 关掉开关时 destroy（全屏不暂停：背景就是这层 mesh，停了会变黑）
+//   3) 播放联动：在播才流动，暂停就冻结（见下面的 startPlaybackSync）
+//   4) 关掉开关时 destroy
 // 封面用 512×512 的缩略图（几十 KB，反正会被糊掉）；必须是我们自己
 // new Image() + crossOrigin 的（CDN 有 ACAO: *），因为 amlbg 内部要
 // canvas 读像素做调色板，页面里那张 img 跨域无 CORS 会 taint canvas。
+// 封面采样出来的颜色还会写给全站的两个 CSS 变量（进度条 / 爱心 / 按钮 /
+// 玻璃淡染都吃它们），见 applyTrackColor()。
 // ─────────────────────────────────────────────────────────────
 const BACKDROP_ID = 'hush-backdrop';
+
+// ─────────────────────────────────────────────────────────────
+// 可调档位（就这五个数，改这里就够了，不要散落到后面）
+// ─────────────────────────────────────────────────────────────
+// 一帧的 GPU 成本由「像素量」决定，和帧率无关；fps 只是每秒画几次。
+// 用户机器实测（Iris Xe / 2560×1440）：renderScale 1.0 ≈ 2ms/帧，
+// 所以 30fps ≈ 6% GPU 时间、60fps ≈ 12%。取 0.85 是为了把像素量降到 72%，
+// 60fps 下总开销 ≈ 原来的 1.4 倍 —— 整层本来就是糊的，0.85 肉眼看不出来。
+const BACKDROP_FPS = 60;
+const BACKDROP_RENDER_SCALE = 0.85;
+// 流动速度：amlbg 的 time 增量倍率。封面的三层自转周期写死在 120s / 70s / 90s，
+// 1.35 大约是「一分钟能看出来在动」的手感，再快就躁了。
+const BACKDROP_SPEED = 1.35;
+// motion: 'exciting' 才会打开 pinch/warp（Apple 那片流动感的主要来源）。
+// 'auto' 时 amlbg 用 isBehindLyrics（我们没设）= false，pinchMix 恒为 0，
+// 网格是被拉伸的平面，只剩极慢的自转 —— 这就是之前「感觉不动」的根因。
+const BACKDROP_MOTION = 'exciting';
+
 // 取封面的优先级：底栏小缩略图 → 全屏封面 → 播客封面
 const BACKDROP_COVER_SELECTOR =
   '[class*="DefaultBarWrapper"] [class*="vinylImgCls"] img, ' +
@@ -33,6 +54,10 @@ let coverTimer = 0;
 let backdropKickTimer = 0;
 let backdropKickTries = 0;
 let backdropRun = 0;
+// 冻结期间换的那张封面：恢复播放时再交给 amlbg
+let pendingCoverImg = null;
+// amlbg 是否已经拿到过封面（决定冻结时要不要照样画第一张）
+let backdropHasCover = false;
 
 function ensureBackdropHost() {
   let host = document.getElementById(BACKDROP_ID);
@@ -45,19 +70,30 @@ function ensureBackdropHost() {
   return host;
 }
 
-// 把封面 URL 换成固定尺寸的缩略图（背景会被糊掉，不需要原图）
-function coverThumbUrl(src) {
-  // 尺寸改写走 theme.js 的共享实现（thumbnail= / param= 两种写法都认）
-  return imageThumbUrl(src, BACKDROP_COVER_SIZE);
-}
-
-function backdropCoverSrc() {
-  const imgs = document.querySelectorAll(BACKDROP_COVER_SELECTOR);
+// 当前封面的 src。优先用观察器已经算好的 coverTargets（每 400ms 一次同步里
+// 原来会用同一个选择器把全文档扫两遍：保证观察器一次、读 src 再一次）。
+function backdropCoverSrc(targets) {
+  const imgs = targets && targets.length
+    ? targets
+    : document.querySelectorAll(BACKDROP_COVER_SELECTOR);
   for (let i = 0; i < imgs.length; i++) {
     const src = imgs[i].currentSrc || imgs[i].src;
     if (src && src.indexOf('data:') !== 0 && src.indexOf('trackBlank') === -1) return src;
   }
   return '';
+}
+
+// 采样画布：一块复用的小画布，避免每次换歌都新建 canvas（一次性 canvas 上的
+// willReadFrequently 也没有意义）。两次采样共用它，各自设尺寸即可。
+let sampleCanvas = null;
+function sampleCtx(n) {
+  if (!sampleCanvas) {
+    sampleCanvas = document.createElement('canvas');
+    sampleCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  sampleCanvas.width = n;
+  sampleCanvas.height = n;
+  return sampleCanvas.getContext('2d', { willReadFrequently: true });
 }
 
 // 封面统计（16×16 就够，读像素的成本可以忽略）：
@@ -69,10 +105,7 @@ function artworkStats(img) {
   const fallback = { lum: 0.5, chroma: 0.4 };
   try {
     const n = 16;
-    const canvas = document.createElement('canvas');
-    canvas.width = n;
-    canvas.height = n;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = sampleCtx(n);
     ctx.drawImage(img, 0, 0, n, n);
     const data = ctx.getImageData(0, 0, n, n).data;
     let lumSum = 0;
@@ -92,10 +125,6 @@ function artworkStats(img) {
   } catch (e) {
     return fallback;
   }
-}
-
-function clampNum(v, lo, hi) {
-  return Math.min(hi, Math.max(lo, v));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -155,10 +184,7 @@ function artworkTrackColor(img) {
   const fallback = { r: 250, g: 45, b: 72 }; // 强调色：还没取到色时别闪一下别的颜色
   try {
     const n = 24;
-    const canvas = document.createElement('canvas');
-    canvas.width = n;
-    canvas.height = n;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = sampleCtx(n);
     ctx.drawImage(img, 0, 0, n, n);
     const data = ctx.getImageData(0, 0, n, n).data;
     let hx = 0;
@@ -186,32 +212,54 @@ function artworkTrackColor(img) {
       sSum += hsl.s * w;
       wSum += w;
     }
+    // 黑白 / 单色封面：没有可用的彩度。以前回落到灰色，但 v7.2.0 起这个颜色
+    // 还负责全站的按钮 / 图标强调色，一片灰会很难看 —— 往 Omarchy 主题的 accent
+    // 混 55%，得到「同一首单色封面 + 主题蓝」的稳定感。
     if (wSum < 0.05 || !count) {
       const avg = rgbToHsl(rSum / count, gSum / count, bSum / count);
-      return hslToRgb(avg.h, Math.min(0.5, avg.s * 1.2), 0.6);
+      return mixTowardThemeAccent(hslToRgb(avg.h, Math.min(0.5, avg.s * 1.2), 0.6), 0.55);
     }
     const hue = ((Math.atan2(hy, hx) * 180) / Math.PI + 360) % 360;
     const sat = Math.min(0.78, (sSum / wSum) * 1.2);
-    return hslToRgb(hue, sat, 0.56);
+    // L 从 0.56 提到 0.58：强调色现在也用在文字 / 小图标上，略亮一点更清楚
+    const rgb = hslToRgb(hue, sat, 0.58);
+    // 很淡的封面（彩度低）也往主题 accent 掺一点，避免按钮发灰
+    const weight = sSum / wSum < 0.25 ? 0.3 : 0;
+    return weight ? mixTowardThemeAccent(rgb, weight) : rgb;
   } catch (e) {
     return fallback;
   }
 }
 
-// 写到 :root（inline，优先级最高）；SKIN_CSS 里的 var(--hush-track-color, 强调色) 吃它
+// 把颜色往主题 accent 混：amount 0 = 原色，1 = 完全是主题 accent。
+// 用在「封面色不足以当强调色」的两个分支（黑白封面 / 极淡封面）。
+const THEME_ACCENT_RGB = hexToRgbParts(HUSH_THEME.accent).split(',').map((v) => parseInt(v, 10));
+
+function mixTowardThemeAccent(rgb, amount) {
+  const parts = THEME_ACCENT_RGB;
+  if (parts.length !== 3 || parts.some((v) => !isFinite(v))) return rgb;
+  const mix = (a, b) => Math.round(a + (b - a) * amount);
+  return { r: mix(rgb.r, parts[0]), g: mix(rgb.g, parts[1]), b: mix(rgb.b, parts[2]) };
+}
+
+// 写到 :root（inline，优先级最高）；SKIN_CSS 里的 var(--hush-track-color, 红) 吃它。
+// 同时写一份分片版：token 表 / 玻璃淡染都要拼 rgba()，而 var() 没法拆开取分量。
 function applyTrackColor(img) {
   const c = artworkTrackColor(img);
-  const value = 'rgb(' + c.r + ', ' + c.g + ', ' + c.b + ')';
-  document.documentElement.style.setProperty('--hush-track-color', value);
+  const root = document.documentElement;
+  root.style.setProperty('--hush-track-color', 'rgb(' + c.r + ', ' + c.g + ', ' + c.b + ')');
+  root.style.setProperty('--hush-track-rgb', c.r + ', ' + c.g + ', ' + c.b);
 }
 
 function clearTrackColor() {
-  document.documentElement.style.removeProperty('--hush-track-color');
+  const root = document.documentElement;
+  root.style.removeProperty('--hush-track-color');
+  root.style.removeProperty('--hush-track-rgb');
 }
 
 // 自己的 Image + crossOrigin（amlbg 会读像素，必须是 CORS-clean 的图）；
 // 带超时，避免偶发情况下 decode 永远不回来把整条流程卡住。
-// 传进来的必须是最终 URL（已经过 coverThumbUrl）。
+// 传进来的必须是最终 URL（已经过 imageThumbUrl 改写成 512 缩略图）。
 function loadCoverImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -232,12 +280,18 @@ function loadCoverImage(url) {
 // 没有这个标记的话同一张封面会被反复重启（每次 ++backdropRun 都会作废上一次），
 // 网速慢时背景可能一直加载不完。
 let backdropLoadingUrl = '';
+// 加载失败的 URL + 时间：失败不退避的话，400ms 一次的同步会变成每秒 2~3 次请求
+// （封面 404 / CDN 抖动时最明显），进度条颜色也会闪回红色。
+let backdropFailedUrl = '';
+let backdropFailedAt = 0;
+const BACKDROP_RETRY_MS = 15000;
 
 async function updateBackdropCover() {
-  const src = backdropCoverSrc();
+  const src = backdropCoverSrc(coverTargets);
   if (!src) return;
-  const url = coverThumbUrl(src);
+  const url = imageThumbUrl(src, BACKDROP_COVER_SIZE);
   if (url === backdropCoverUrl || url === backdropLoadingUrl) return;
+  if (url === backdropFailedUrl && Date.now() - backdropFailedAt < BACKDROP_RETRY_MS) return;
   backdropLoadingUrl = url;
   const run = ++backdropRun;
   try {
@@ -251,10 +305,21 @@ async function updateBackdropCover() {
     const stats = artworkStats(img);
     backdropLum = stats.lum;
     backdropChroma = stats.chroma;
+    // 暂停中（冻结）不换画面：amlbg 的换封面是 crossfade，单帧停在中间会是两张图
+    // 叠在一起的鬼影。先把图存着，恢复播放时再一起换（见 setBackdropFrozen）。
+    // 例外：**第一张**封面必须画上去 —— 否则「页面加载时就是暂停态」会永远停在
+    // amlbg 的占位调色板上；首帧没有 previousArtwork，amlbg 自己会直接画 current，
+    // 不存在半张图的鬼影。
+    if (backdropFrozen && backdropHasCover) {
+      pendingCoverImg = img;
+      return;
+    }
+    backdropHasCover = true;
     backdrop.setCover(img);
     applyBackdropTuning();
   } catch (e) {
-    // 加载失败不记住 URL，下次（换歌 / kick）还能重试
+    backdropFailedUrl = url;
+    backdropFailedAt = Date.now();
   } finally {
     if (backdropLoadingUrl === url) backdropLoadingUrl = '';
   }
@@ -340,6 +405,249 @@ function applyBackdropTuning(vinylOverride) {
   tweenBackdropParams(target, 280);
 }
 
+// ─────────────────────────────────────────────────────────────
+// 播放联动：在播 → 流动；暂停 → 冻结
+//
+// 用户要求「播放才流动，否则不流动」。amlbg 自带 pause()/play()，缺的只是
+// 「当前在不在播」这个信号。content script 在隔离世界，读不到站点的 store，
+// 所以按可靠性从高到低逐级猜，全都拿不到就**当作在播**——
+// 宁可不冻结，也不要出现「音乐在放、背景却死了」：
+//   1) DOM 里真有 <audio>/<video>：它的 paused 是唯一权威值
+//   2) 播/暂停按钮的图标（cmd-icon-pause ⇄ cmd-icon-play）或 aria-label / title
+//   3) 兜底 = 在播
+// 触发：媒体事件的**捕获阶段**（play / pause 不冒泡，捕获能收到）+
+// 按钮上的 MutationObserver + 1.5s 慢轮询（SPA 重渲染后重新绑定，顺便纠错）。
+//
+// 冻结用 pause() + 补一帧：amlbg 只是停下 rAF，画布最后一帧留在合成层里；
+// 只有画布尺寸真的变了才会被清空，所以 resize / 重新可见时补一次 renderOnce(0)。
+// ─────────────────────────────────────────────────────────────
+const PLAY_STATE_BUTTON = 'button.play-pause-btn, [id="btn_pc_minibar_play"]';
+const PLAY_STATE_POLL = 1500;
+
+let playStateTimer = 0;
+let canvasResizeObserver = null;
+let playStateObserver = null;
+let playStateTargets = [];
+let playStateEventsBound = false;
+let backdropFrozen = false;
+
+// 播放状态：按「权威性」从高到低问，拿不到就给 null（调用方把 null 当作在播）。
+//   1) <audio>/<video>.paused —— 唯一与「真的在出声」一致的值（ended 也算暂停）。
+//      多个时不能只看第一个：站点可能有预加载空壳、试听、广告的 audio，
+//      所以按「在播 > 播过 > 加载过」打分挑一个，并且先认站点稳定 id #audio；
+//   2) navigator.mediaSession.playbackState —— 只有页面自己会写，可能过期，
+//      所以只当兜底（它排在 audio 前面时会掩盖真相：站点忘了更新就永不冻结）；
+//   3) 播/暂停按钮（取可见的那一个）的 aria-label / title / 图标 class / 自己的状态类；
+//   4) 全拿不到 → null。
+function mediaSessionPaused() {
+  try {
+    const state = navigator.mediaSession && navigator.mediaSession.playbackState;
+    if (state === 'playing') return false;
+    if (state === 'paused') return true;
+  } catch (e) {
+    /* ignore */
+  }
+  return null;
+}
+
+function mediaPaused() {
+  // 站点自己的播放器元素优先（稳定 id），别被试听/广告的同名元素骗了
+  const own = document.getElementById('audio');
+  if (own && typeof own.paused === 'boolean' && (own.currentSrc || own.src)) return own.paused;
+  const els = document.querySelectorAll('audio, video');
+  let best = null;
+  let bestScore = -1;
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    const src = el.currentSrc || el.src;
+    if (!src) continue; // 空壳播放器不算
+    if (typeof el.paused !== 'boolean') continue;
+    // 正在播 / 播过的优先；其次是加载过的；最后才用「面包屑」
+    const score = (el.paused ? 0 : 4) + (el.currentTime > 0 ? 2 : 0) + (el.readyState > 0 ? 1 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best ? best.paused : null;
+}
+
+function buttonPaused() {
+  // 站点有「普通底栏 + 全屏底栏」两套按钮，取第一个可见的那个
+  // （不可见的那套往往还留着上一次的图标，会给出相反答案）。
+  const all = document.querySelectorAll(PLAY_STATE_BUTTON);
+  let btn = null;
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      btn = el;
+      break;
+    }
+  }
+  if (!btn) btn = all[0] || null;
+  if (!btn) return null;
+  // 先试便宜的：图标子元素的 class / aria-label / title。
+  // 只有这三样都认不出来时才读 innerHTML（整棵按钮序列化成字符串，贵一个量级）。
+  const icon = btn.querySelector('[class*="cmd-icon"], i, svg');
+  const cheap =
+    (icon ? icon.getAttribute('class') || '' : '') +
+    ' ' +
+    (btn.getAttribute('class') || '') +
+    ' ' +
+    (btn.getAttribute('aria-label') || '') +
+    ' ' +
+    (btn.getAttribute('title') || '');
+  if (/pause|暂停/i.test(cheap)) return false;
+  if (/cmd-icon-play|icon-play|播放/i.test(cheap)) return true;
+  const full = cheap + ' ' + (btn.innerHTML || '');
+  if (/pause|暂停|正在播放/i.test(full)) return false;
+  if (/cmd-icon-play|icon-play|播放/i.test(full)) return true;
+  return null;
+}
+
+// true = 在播，false = 已暂停，null = 拿不准（调用方当作在播，宁可不冻结）
+function playerRunning() {
+  const media = mediaPaused();
+  if (media !== null) return !media;
+  const session = mediaSessionPaused();
+  if (session !== null) return !session;
+  const btn = buttonPaused();
+  if (btn !== null) return !btn;
+  return null;
+}
+
+// crossfade 跑到一半就暂停 = 整个暂停期停在「两张图叠着」的那一帧。
+// 注意：必须用非零 dt 推（dt=0 的 _advance 不推进 crossfadeProgress），
+// 而且帧数要少（每帧都是整条 GPU 管线，40 帧同步跑会让"按暂停"肉眼可见地卡）。
+function flushBackdropCrossfade() {
+  if (!backdrop) return false;
+  let ran = false;
+  try {
+    for (let i = 0; i < 4 && (backdrop.pendingHold || backdrop.crossfadeProgress < 1); i++) {
+      backdrop.renderOnce(0.12);
+      ran = true;
+    }
+  } catch (e) {
+    /* ignore */
+  }
+  return ran;
+}
+
+function repaintFrozenBackdrop() {
+  if (!backdrop || !backdropFrozen) return;
+  try {
+    if (!flushBackdropCrossfade()) backdrop.renderOnce(0);
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function setBackdropFrozen(frozen) {
+  if (!backdrop || frozen === backdropFrozen) return;
+  backdropFrozen = frozen;
+  try {
+    if (frozen) {
+      flushBackdropCrossfade();
+      backdrop.pause();
+    } else {
+      backdrop.play();
+      // 暂停期间换过的封面，现在补上（连 crossfade 一起恢复）
+      if (pendingCoverImg) {
+        backdrop.setCover(pendingCoverImg);
+        pendingCoverImg = null;
+        applyBackdropTuning();
+      }
+    }
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+function syncPlaybackState() {
+  if (!backdrop) return;
+  const running = playerRunning();
+  setBackdropFrozen(running === false); // 拿不准（null）→ 不冻结
+}
+
+// 站点是 SPA：底栏可能整棵换掉，观察器要跟着换目标（和封面观察器同一个套路）
+function ensurePlayStateObserver() {
+  const els = Array.prototype.slice.call(document.querySelectorAll(PLAY_STATE_BUTTON));
+  if (!observerStale(playStateObserver, playStateTargets, els)) return;
+  if (playStateObserver) playStateObserver.disconnect();
+  playStateObserver = null;
+  playStateTargets = els;
+  if (!els.length) return;
+  playStateObserver = new MutationObserver(syncPlaybackState);
+  els.forEach((el) =>
+    playStateObserver.observe(el, { attributes: true, childList: true, subtree: true, characterData: true })
+  );
+}
+
+function onBackdropResize() {
+  // 让 amlbg 自己的 resize 先跑完（它会改画布尺寸 → 内容清空）
+  requestAnimationFrame(repaintFrozenBackdrop);
+}
+
+function onBackdropVisibility() {
+  syncPlaybackState();
+  if (!document.hidden) requestAnimationFrame(repaintFrozenBackdrop);
+}
+
+function startPlaybackSync() {
+  backdropFrozen = false;
+  // 画布尺寸变化（DPR / 滚动条 / 容器变化）会把冻结中的内容清空，
+  // 而 amlbg 自己只监听 window resize —— 这里盯 canvas 本身补一帧。
+  if (!canvasResizeObserver && typeof ResizeObserver === 'function' && backdrop) {
+    canvasResizeObserver = new ResizeObserver(() => {
+      if (backdropFrozen) requestAnimationFrame(repaintFrozenBackdrop);
+    });
+    canvasResizeObserver.observe(backdrop.canvas);
+  }
+  syncPlaybackState();
+  ensurePlayStateObserver();
+  if (!playStateEventsBound) {
+    playStateEventsBound = true;
+    // 媒体事件不冒泡，用捕获阶段在 document 上收
+    ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach((type) =>
+      document.addEventListener(type, syncPlaybackState, true)
+    );
+    window.addEventListener('resize', onBackdropResize);
+    document.addEventListener('visibilitychange', onBackdropVisibility);
+  }
+  if (playStateTimer) return;
+  playStateTimer = window.setInterval(() => {
+    if (document.hidden) return; // 后台标签页不扫 DOM；恢复可见时 onBackdropVisibility 会补一次
+    ensurePlayStateObserver();
+    syncPlaybackState();
+  }, PLAY_STATE_POLL);
+}
+
+function stopPlaybackSync() {
+  backdropFrozen = false;
+  if (canvasResizeObserver) {
+    canvasResizeObserver.disconnect();
+    canvasResizeObserver = null;
+  }
+  if (playStateTimer) {
+    clearInterval(playStateTimer);
+    playStateTimer = 0;
+  }
+  if (playStateObserver) {
+    playStateObserver.disconnect();
+    playStateObserver = null;
+  }
+  playStateTargets = [];
+  if (playStateEventsBound) {
+    playStateEventsBound = false;
+    ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach((type) =>
+      document.removeEventListener(type, syncPlaybackState, true)
+    );
+    window.removeEventListener('resize', onBackdropResize);
+    document.removeEventListener('visibilitychange', onBackdropVisibility);
+  }
+}
+
 function startBackdrop() {
   if (backdrop) return;
   const Ctor = amlbgCtor();
@@ -354,13 +662,13 @@ function startBackdrop() {
     backdrop = new Ctor(canvas, {
       autoStart: false,
       parameters: {
-        // 用户是插电 + wifi，不看电量和流量，所以这里按"质量优先"给：
-        // 全分辨率渲染、30fps；实测 1592×909 下 ≈1.2ms/帧（Iris Xe）
-        renderScale: 1,
-        framesPerSecond: 30,
-        motion: 'auto',
-        // 颜色：封面还没到之前先给普通页那套（dark 0.67 / sat 1.15）；
-        // 真正的两套参数（普通页 / 全屏）由 applyBackdropTuning() 按封面亮度算
+        // 帧率 / 渲染倍率 / 流动速度 / motion 都是文件头的那几个常量，别在这里写数字
+        renderScale: BACKDROP_RENDER_SCALE,
+        framesPerSecond: BACKDROP_FPS,
+        speed: BACKDROP_SPEED,
+        motion: BACKDROP_MOTION,
+        // 颜色：封面还没到之前先给普通页那套；真正的两套参数（普通页 / 全屏）
+        // 由 applyBackdropTuning() 按封面亮度 / 彩度算
         blackScrim: 0.67,
         saturationScale: 1.15,
         brightness: 1,
@@ -376,11 +684,13 @@ function startBackdrop() {
   host.classList.add('hush-on');
   backdrop.play();
   updateBackdropCover();
+  startPlaybackSync();
 }
 
 function stopBackdrop() {
   backdropRun++;
   cancelBackdropTween();
+  stopPlaybackSync();
   if (backdrop) {
     try {
       backdrop.destroy();
@@ -391,6 +701,10 @@ function stopBackdrop() {
   }
   backdropCoverUrl = '';
   backdropLoadingUrl = '';
+  backdropFailedUrl = '';
+  backdropFailedAt = 0;
+  pendingCoverImg = null;
+  backdropHasCover = false;
   // 统计值也复位，免得刚重开时用上一首歌的压暗量闪一下
   backdropLum = 0.5;
   backdropChroma = 0.4;
@@ -415,17 +729,14 @@ function stopBackdrop() {
 // 换歌时封面是 <img src> 变化（不是 childList），单独盯这几个 img
 // 站点重渲染很频繁（每次导航、每次列表刷新），观察器只在「目标元素换成另一批」
 // 时才需要重建；这个判断两个观察器都要用，抽出来。
-function observerStale(observer, targets, els) {
-  return !observer || els.length !== targets.length || !els.every((el, i) => el === targets[i]);
-}
 
 function ensureBackdropWatcher() {
   const imgs = Array.prototype.slice.call(document.querySelectorAll(BACKDROP_COVER_SELECTOR));
-  if (!observerStale(coverObserver, coverTargets, imgs)) return;
+  if (!observerStale(coverObserver, coverTargets, imgs)) return coverTargets;
   if (coverObserver) coverObserver.disconnect();
   coverObserver = null;
   coverTargets = imgs;
-  if (!imgs.length) return;
+  if (!imgs.length) return coverTargets;
   coverObserver = new MutationObserver(() => {
     if (coverTimer) return;
     coverTimer = window.setTimeout(() => {
@@ -434,6 +745,7 @@ function ensureBackdropWatcher() {
     }, 150);
   });
   imgs.forEach((img) => coverObserver.observe(img, { attributes: true, attributeFilter: ['src'] }));
+  return coverTargets;
 }
 
 // 首屏可能在我们挂好监听前就渲染完了（之后不再有 mutation），
@@ -446,8 +758,10 @@ function kickBackdrop() {
     // 不依赖 backdrop：进度条颜色要独立于 WebGL2 能不能起来
     if (backdropCoverUrl) return;
     if (backdropKickTries++ >= 8) return;
-    ensureBackdropWatcher();
-    updateBackdropCover();
+    const targets = ensureBackdropWatcher();
+    updateBackdropCover(); // 挂上观察器不等于已经把封面喂进去了
+    // 观察器已经挂上目标了：之后 src 变化由 MutationObserver 负责，重试链可以收工
+    if (targets && targets.length) return;
     backdropKickTimer = window.setTimeout(tick, 1200);
   };
   backdropKickTimer = window.setTimeout(tick, 900);
