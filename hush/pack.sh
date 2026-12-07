@@ -34,8 +34,7 @@ CHROME="$(command -v chromium || command -v chromium-browser || command -v googl
 [ -d "$SRC" ] || { echo "缺少源码目录 $SRC" >&2; exit 1; }
 
 # ── preflight：manifest 引用的运行时文件必须都在 ──
-# 之前只靠「打包成功」判断，结果 manifest 引用了未入库的生成物时，
-# 包能打出来但装不上（Chrome 会拒绝加载整个扩展）。
+# manifest 引用的文件缺一个，包能打出来但 Chrome 会拒绝加载整个扩展。
 python3 - "$SRC" <<'PYCHK'
 import json, os, sys
 src = sys.argv[1]
@@ -64,7 +63,7 @@ if missing:
     sys.exit(1)
 PYCHK
 
-# 私钥绝不能进包（注释里提醒过，但脚本一直没落实）
+# 私钥绝不能进包
 if grep -rl "BEGIN.*PRIVATE KEY" "$SRC" >/dev/null 2>&1; then
   echo "$SRC 里有私钥文件，拒绝打包" >&2
   exit 1
@@ -87,7 +86,7 @@ fi
 rm -f "$PACK_LOG"
 mv -f src.crx hush.crx
 
-# 由公钥 DER 推导扩展 ID，核对是否还是老 ID
+# 由公钥 DER 推导扩展 ID 并核对
 ID="$(python3 - "$KEY_ABS" <<'PY'
 import hashlib, subprocess, sys
 der = subprocess.check_output(

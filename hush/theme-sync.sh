@@ -45,21 +45,20 @@ BG="${BG:-#24273a}"; FG="${FG:-#cad3f5}"; ACCENT="${ACCENT:-#8aadf4}"
 cat > "$OUT" <<EOF
 // Hush — Omarchy 主题色（玻璃 / 强调色的"底座"）
 //
-// ⚠ 生成物，别手改：\`./theme-sync.sh\` 会覆盖本文件（pack.sh 打包前自动跑）。
-// 来源：~/.local/state/omarchy/current/theme/colors.toml
+// ⚠ 生成物，别手改：./theme-sync.sh 会覆盖本文件（pack.sh 打包前自动跑）。
+// 来源：~/.local/state/omarchy/current/theme/colors.toml + theme.name
 // 主题：$NAME
 //
-// 兜底版本（仓库里提交的那份）是 Catppuccin Macchiato。
-// 字段约定：颜色都是 \`#rrggbb\`；三个 *Alpha 是玻璃配方，属于 Hush 的设计参数。
+// 颜色都是 #rrggbb；三个 *Alpha 是 Hush 的玻璃配方，不从主题读取。
 const HUSH_THEME = {
   name: '$NAME',
-  background: '$BG', // 玻璃底色（Omarchy 的 base canvas）
-  foreground: '$FG', // 玻璃描边 / 高光
+  background: '$BG',
+  foreground: '$FG',
   accent: '$ACCENT', // 低彩度封面时强调色的兜底
 
   // ── 玻璃配方（改这里 = 改全站所有玻璃面）──
-  glassFillAlpha: 0.5, // 主题底色的不透明度：0.5 大约等于原来 rgba(18,18,20,.55) 的手感
-  glassTintAlpha: 0.1, // 封面色淡染（用户要求"不要太浓"）：0 关闭，0.08–0.12 最舒服
+  glassFillAlpha: 0.5, // 主题底色不透明度
+  glassTintAlpha: 0.1, // 封面色淡染：0 关闭，别调太浓
   glassEdgeAlpha: 0.12, // 1px 高光边（前景色）
 };
 EOF

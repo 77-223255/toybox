@@ -1,33 +1,72 @@
-// Hush — 网易云 诊断脚本
-// 用法：打开 https://music.163.com/st/webplayer，按 F12，
-// 在 Console 里粘贴运行，把输出复制给 agent。
+// Hush — 选择器体检
+// 用法：打开 https://music.163.com/st/webplayer，F12 → Console，粘贴运行；输出自动复制。
+// 文案与 title 会被插件改名/隐藏，只有代码依赖的选择器才能说明结构是否还在。
 
 (function () {
-  var KEYWORDS = ['推荐', '精选', '播客', '漫游', '关注', '最近播放', '我喜欢的音乐', '我的收藏'];
-  var all = document.querySelectorAll('body *');
-  var found = [];
+  'use strict';
 
-  all.forEach(function (el) {
-    var ownText = '';
-    el.childNodes.forEach(function (n) {
-      if (n.nodeType === 3) ownText += n.textContent;
-    });
-    ownText = ownText.trim();
-    if (KEYWORDS.indexOf(ownText) === -1) return;
+  // 与 CSS 里的锚点一一对应：稳定 ID 优先，其余是未被混淆的 class 前缀。
+  var SEL = [
+    '#recommend', '#choice', '#audio', '#privateFm', '#historyPlaylist',
+    '#myAudio', '#community', '#myFavoriteMusic', '#myFavorite',
+    '#topArea', '#contentContainer',
+    'div[class^="Bar_"]',
+    'div[class*="MiniModeIconBar_"]',
+    '.searchbox',
+    '.first-group',
+    '.tab-area',
+    '[class*="VinylPageContainer"]',
+    '[class*="should-hide-under-vinyl-mode"]',
+    '[class*="styledIndexCellCls"]',
+    '[class*="StyledSliderContainer"]'
+  ];
 
-    var chain = [];
-    for (var e = el, i = 0; e && e !== document.body && i < 8; e = e.parentElement, i++) {
-      chain.push(e.tagName + '.' + (e.getAttribute('class') || '').split(' ').slice(0, 3).join('.').slice(0, 80) + (e.id ? '#' + e.id : ''));
-    }
-    found.push('--- "' + ownText + '"\n  self: ' + el.tagName + '#' + el.id + ' .' + el.className + '\n  chain: ' + chain.join(' < '));
-  });
+  function cls(el) {
+    return (el.getAttribute('class') || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+  }
+  function sample(el) {
+    var cs = getComputedStyle(el);
+    var r = el.getBoundingClientRect();
+    var s = 'display=' + cs.display +
+      ' rect=' + Math.round(r.width) + 'x' + Math.round(r.height) +
+      '@(' + Math.round(r.left) + ',' + Math.round(r.top) + ')' +
+      ' visibility=' + cs.visibility +
+      ' cv=' + (cs.getPropertyValue('content-visibility') || '-').trim();
+    var c = cls(el);
+    return s + (c ? ' class=' + JSON.stringify(c) : '');
+  }
+  function inspect(sel) {
+    var list = document.querySelectorAll(sel);
+    if (!list.length) return 'MISSING';
+    var parts = [];
+    for (var i = 0; i < Math.min(list.length, 2); i++) parts.push(sample(list[i]));
+    return 'FOUND x' + list.length + '  ' + parts.join(' | ') +
+      (list.length > 2 ? '  …' : '');
+  }
 
-  console.log('=== NETEASE HIDER DIAGNOSTIC (' + found.length + ' items) ===');
-  found.forEach(function (f) { console.log(f); });
+  var out = [];
+  out.push('=== HUSH · SELECTOR CHECK ===');
+  out.push('url: ' + location.href);
+  out.push('viewport: ' + window.innerWidth + 'x' + window.innerHeight);
+  out.push('');
+  out.push('--- 选择器 ---');
+  SEL.forEach(function (sel) { out.push(sel + '  ' + inspect(sel)); });
 
-  // 顶部右侧区域
-  ['消息中心', '设置', '换肤'].forEach(function (t) {
-    var el = document.querySelector('[title="' + t + '"]');
-    console.log('[title="' + t + '"] exists: ' + !!el + (el ? ' chain: ' + el.parentElement.className : ''));
-  });
+  var html = document.documentElement;
+  out.push('');
+  out.push('--- 状态 ---');
+  out.push('html.class : ' + (cls(html) || '(none)'));
+  out.push('body.class : ' + (cls(document.body) || '(none)'));
+  out.push('currentTheme : ' + JSON.stringify(localStorage.getItem('currentTheme')));
+  out.push('--hush-track-color : ' +
+    (getComputedStyle(html).getPropertyValue('--hush-track-color').trim() || '(empty)'));
+
+  var text = out.join('\n');
+  console.log(text);
+  try {
+    copy(text);
+    console.log('=== 已复制到剪贴板 ===');
+  } catch (e) {
+    console.log('=== 无法自动复制，请手动复制 ===');
+  }
 })();

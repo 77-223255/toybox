@@ -11,17 +11,13 @@
       padding: 0;
     }
 
-    /* 两个大磁贴，撑满 popup，中间一条 1px 细线。
-       每个磁贴 = 「一层颜料 + 一个 logo」，开关 = 颜料的整体淡入淡出。
-       网易云 开：彩虹底图淡入（白 logo）；关：淡出（白底 + 红 logo）。
-       HN     开：橙色淡出（黑底 + 橙 logo）；关：橙色淡入（白 Y）。
-
-       不变量（改之前先读）：
+    /* 两个无文字磁贴 + 1px 细线；开关 = .paint 淡入淡出。
+       不变量：
          · 两个磁贴的 logo 必须光学等大（见 #hnBtn .glyph 的 45px，不是同一个盒子）
-         · 按下缩放是同一个比例（--press），各状态只声明自己的静止缩放（--s）
-         · 动效只有三个时长 + 两条曲线，全部走下面的 token，别手写数字
-         · 细线用独立覆盖层画（inset box-shadow 会被 .paint 盖住）
-       主题色系由 popup.js 从 HUSH_THEME 写进变量，下面的值只是兜底。 */
+         · 按下缩放统一乘 --press，各状态只声明静止缩放 --s
+         · 三个时长 + 两条曲线全走下面的 token，别手写数字
+         · 细线必须是独立覆盖层（inset box-shadow 会被 .paint 盖住）
+       主题色由 popup.js 从 HUSH_THEME 写入，下面的值是兜底。 */
     :root {
       --hush-bg: #24273a;
       --hush-fg: #cad3f5;
@@ -50,9 +46,16 @@
       overflow: hidden;
     }
 
-    /* 首帧之前（配置还没读回来）不要放动画：否则「已关闭」的开关会先闪一下开态 */
-    body:not(.ready) .paint,
-    body:not(.ready) .glyph {
+    /* 配置读完前留中性空砖：首帧既不能露出错态，也不能靠动画闪出来 */
+    body:not(.ready) #neteaseBtn,
+    body:not(.ready) #hnBtn {
+      background: var(--hush-bg);
+    }
+    body:not(.ready) #neteaseBtn .paint,
+    body:not(.ready) #hnBtn .paint,
+    body:not(.ready) #neteaseBtn .glyph,
+    body:not(.ready) #hnBtn .glyph {
+      opacity: 0;
       transition: none;
     }
 
@@ -87,14 +90,20 @@
       pointer-events: none;
     }
 
-    /* 焦点环（键盘用户唯一的状态提示；outline:none 会让 WCAG 2.4.7 不达标） */
+    /* 焦点环：浅色描边在白底上会消失，改用黑白双环兜住任意底色 */
     .tile:focus-visible {
-      outline: 2px solid var(--hush-fg);
-      outline-offset: -2px;
+      outline: none;
+    }
+    .tile:focus-visible::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      box-shadow: inset 0 0 0 2px #000, inset 0 0 0 4px #fff;
     }
 
-    /* 颜料层：每块磁贴的底色就是它。开关 = 整层淡入淡出。
-       试过 clip-path 圆（硬边脉冲圆）与羽化遮罩铺开，观感都不行，已撤。 */
+    /* 颜料层：每块磁贴的底色就是它；开关 = 整层淡入淡出 */
     .paint {
       position: absolute;
       inset: 0;
@@ -154,9 +163,8 @@
     }
 
     /* ── Hacker News ──
-       Y 的路径只占 viewBox 的 x4-20 / y3-21（墨迹 16×18 / 24），所以盒子要比网易云大：
-       45px × 18/24 ≈ 33.75px 墨迹高，和网易云圆盘的 34px 光学等大。
-       注意：静止尺寸不随状态变（--s 恒为 1）—— 「两种状态 logo 大小不一致」是明确否决过的。 */
+       Y 的墨迹只占 viewBox 的 18/24，盒子取 45px 才与网易云 34px 光学等大。
+       注意：静止尺寸不随状态变（--s 恒为 1）。 */
     #hnBtn {
       background: #0b0b0d;
     }
@@ -178,8 +186,7 @@
   </style>
 </head>
 <body>
-  <!-- 网易云官方 logo（Simple Icons neteasecloudmusic，CC0）只定义一次，两个状态用 <use> 引用：
-       这样「两个状态的 logo 是同一条曲线」是结构上必然的，而不是靠人工同步两份副本。 -->
+  <!-- 官方 logo（Simple Icons neteasecloudmusic，CC0）只定义一次，两态用 <use> 引用 -->
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
     <defs>
       <path id="hush-netease-mark" fill-rule="evenodd" clip-rule="evenodd"
@@ -187,12 +194,12 @@
     </defs>
   </svg>
 
-  <button class="tile" id="neteaseBtn" aria-label="网易云音乐" title="网易云音乐：Apple Music 深色 + 隐藏多余 UI + 方向键控制播放">
+  <button class="tile" id="neteaseBtn" aria-label="网易云音乐" title="深色主题 + 侧栏与标签英文化 + 播放时随封面流动的背景 + 精简全屏 + 方向键控制">
     <span class="paint" aria-hidden="true"></span>
     <svg class="glyph glyph-red" viewBox="0 0 24 24" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
     <svg class="glyph glyph-white" viewBox="0 0 24 24" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
   </button>
-  <button class="tile" id="hnBtn" aria-label="Hacker News" title="Hacker News：深色主题 + 调大字号">
+  <button class="tile" id="hnBtn" aria-label="Hacker News" title="深色 + 大字号">
     <span class="paint" aria-hidden="true"></span>
     <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
       <path d="M4 3h5l3 5.5L15 3h5l-6 8.5V21h-4v-9.5z"/>

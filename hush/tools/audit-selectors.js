@@ -12,7 +12,7 @@
   var SEL = [
     '#recommend', '#choice', '#audio', '#privateFm', '#historyPlaylist', '#myAudio',
     '#community', '#myFavoriteMusic', '#myFavorite', '#topArea', '#contentContainer',
-    'div[class^="Bar_"]', '.MiniModeIconBar_m1jn0mly',
+    'div[class^="Bar_"]', 'div[class*="MiniModeIconBar_"]',
     '[class*="LeftScrollContainer"]', '[class*="IconWrapper"]',
     '[class*="StyledBackground"]', '[class*="vinylImgCls"]',
     '[class*="DefaultBarWrapper"]', '[class*="songPlayInfo"]', '.info-wrapper',

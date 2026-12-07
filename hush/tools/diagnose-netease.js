@@ -8,7 +8,7 @@
 //   4. 输出会打印到 Console，并自动复制到剪贴板（Chrome 支持 copy() 时）。
 //      把输出整段贴回给 agent。
 //
-// 说明：不使用 TreeWalker（曾把站点卡死）；全部为 querySelectorAll + 只读遍历。
+// 说明：不使用 TreeWalker；全部为 querySelectorAll + 只读遍历。
 
 (function () {
   'use strict';
@@ -58,7 +58,7 @@
   log(document.documentElement.getAttribute('style') || '(none)');
 
   // ── 2. html 自定义属性 ───────────────────────────────────
-  // ── 1b. 播放状态信号（v7.2.0：背景「播放才流动」靠它判断） ──
+  // ── 1b. 播放状态信号（背景「播放才流动」靠它判断） ──
   log('');
   log('--- [1b] PLAYBACK STATE (暂停时再跑一遍，两段对比) ---');
   var media = qa('audio, video');

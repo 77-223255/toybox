@@ -1,21 +1,13 @@
-// Hush — Popup Script
-//
-// 两个无文字磁贴，撑满 popup，中间一条 1px 细线，靠颜色区分功能：
-//   网易云 = 白底 + 红 logo ⇄ 彩虹底图 + 白 logo
-//   HN     = 橙底 + 白 Y   ⇄ 黑底 + 橙 Y
-// 材质/动画全在 popup.html 的 CSS 里；这里只负责「读配置 → 绑点击 → 存 → 通知当前标签页」。
-//
-// 存储 key 与配置读取都走 netease/util.js（唯一来源、带错误回落），
-// 主题色从 netease/omarchy-theme.js 来（theme-sync.sh 生成）。
-//
-// classic script 共享全局作用域：chrome.storage 可能不存在（例如扩展刚被更新），
-// 所以读配置一律用 util.js 的 readHushConfig。
+// Hush — popup：读配置 → 绑点击 → 存 → 通知当前标签页；材质 / 动画都在 popup.html 的 CSS。
+// 主题色来自 netease/omarchy-theme.js（theme-sync.sh 生成）。
+// 存储 key 与配置读取一律走 netease/util.js（HUSH_KEYS / readHushConfig，带错误回落）：
+// classic script 共享全局作用域，chrome.storage 可能不存在（如扩展刚更新）。
 
 const neteaseBtn = document.getElementById('neteaseBtn');
 const hnBtn = document.getElementById('hnBtn');
 
-// popup 是独立文档：把主题色写进 CSS 变量，磁贴才能跟着换主题一起变。
-// 兜底值在 CSS 的 :root 里，这里只写「主题里真正有的两样」。
+// popup 是独立文档，主题色要自己写进 CSS 变量。
+// 兜底值在 CSS :root；这里写 bg / fg / 由 fg 算出的描边。
 function applyThemeVars() {
   if (typeof HUSH_THEME === 'undefined') return;
   const root = document.documentElement.style;
@@ -42,7 +34,7 @@ async function sendToActiveTab(hosts, message) {
     if (!tab || !tab.url || !hosts.some((h) => tab.url.includes(h))) return;
     await chrome.tabs.sendMessage(tab.id, message);
   } catch (error) {
-    // 页面没有注入 content script（比如刚装好还没刷新）时忽略即可
+    // 页面没注入 content script 时忽略
   }
 }
 
@@ -56,7 +48,7 @@ function saveConfig(key, config) {
   });
 }
 
-// 两个磁贴是同一套逻辑，只有 key / 元素 / host / 消息名不同 —— 合成一个工厂，别写两遍。
+// 两个磁贴共用工厂，只有 key / btn / hosts / action 不同，别写两遍。
 async function initToggle({ key, btn, hosts, action }) {
   let enabled = (await readHushConfig(key)).enabled;
   updateUI(btn, enabled);
@@ -68,9 +60,13 @@ async function initToggle({ key, btn, hosts, action }) {
   });
 }
 
-// 三个 <script> 都在 </body> 末尾，DOM 已经解析完，不需要等 DOMContentLoaded。
-// 首帧之后再加 .ready：在那之前 CSS 关掉了过渡，避免「已关闭」的开关先闪一下开态。
+// 脚本都在 </body> 末尾，不需要等 DOMContentLoaded。
+// 两套配置都落定后再揭晓：待定期间 CSS 保持中性空态，避免错态首帧。
+function revealTiles() {
+  document.body.classList.add('ready');
+}
+
 Promise.all([
   initToggle({ key: HUSH_KEYS.netease, btn: neteaseBtn, hosts: ['music.163.com'], action: 'updateConfig' }),
   initToggle({ key: HUSH_KEYS.hn, btn: hnBtn, hosts: ['news.ycombinator.com'], action: 'updateHnConfig' }),
-]).catch((e) => console.error(e)).finally(() => document.body.classList.add('ready'));
+]).catch((e) => console.error(e)).finally(revealTiles);

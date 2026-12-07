@@ -3,14 +3,13 @@
 // 由 boot.js 的 syncUi() 在站点重渲染后节流重跑。
 
 // ─────────────────────────────────────────────────────────────
-// 侧栏改名：关注 / 喜欢 / 收藏（去掉前面的图标，栏目内页标题同步改）
-// 站点是 SPA，导航时会重渲染，用 MutationObserver 节流后重跑；
-// 不用 TreeWalker（曾把页面卡死）。
+// 侧栏改名：关注 / 喜欢 / 收藏（栏目内页标题同步改）
+// 站点是 SPA，导航会重渲染：MutationObserver 节流后重跑；不用 TreeWalker。
 // ─────────────────────────────────────────────────────────────
 
 // 侧栏分组标题（带数量，如「创建的歌单 23」）→ 英文分区标题（保留数量）
 const SIDEBAR_GROUP = { from: '创建的歌单', to: 'PLAYLISTS' };
-// 侧栏三条：显示文案直接复用下面的 RENAME_TEXT（数据只留一份）
+// 侧栏三条复用 RENAME_TEXT。
 // 通用 UI 文案 → English（Apple Music 式 Title Case；不含歌名 / 专辑名等动态内容）
 const RENAME_TEXT = {
   // 侧栏 / 页面大标题
@@ -70,11 +69,12 @@ const SIDEBAR_RENAME = [
 ].map(([sel, key]) => [sel, RENAME_TEXT[key] || key]); // 查不到就保留原文，别渲染 undefined
 // 「评论 / 收藏者 / 已购专辑」标签（tab）无稳定类名，按文字匹配（允许尾部计数）
 // 站点会渲染成「评论 1.2万」「收藏者 3,214」这种带千分位 / 万字的计数，一并认。
-const HIDE_TABS_RE = /^(评论|收藏者|已购专辑|收藏专辑)\s*[\d.,]*(万|亿|w|k|\+)?$/i;
-// 小徽标：只藏「已购」（用户要求保留 VIP / 音质 SQ 标识）
+// 已购* 由 HIDE_TAG_RE 覆盖，别在这里重复枚举。
+const HIDE_TABS_RE = /^(评论|收藏者|收藏专辑)\s*[\d.,]*(万|亿|w|k|\+)?$/i;
+// 小徽标：只藏「已购」；别藏 VIP / 音质 SQ 标识。
 const HIDE_TAG_RE = /^已购/;
 
-// 在有限深度内替换文本节点里的子串（不用 TreeWalker，避免卡死）。
+// 有限深度内替换文本节点子串（不用 TreeWalker）。
 function replaceTextDeep(el, from, to, depth) {
   if ((depth || 0) > 3) return false;
   for (let i = 0; i < el.childNodes.length; i++) {
@@ -92,13 +92,12 @@ function replaceTextDeep(el, from, to, depth) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 文案改写：中文 UI → 英文（Apple Music 式 Title Case）
-// 站点是 SPA，导航会重渲染，所以由 MutationObserver 节流后整体重跑一遍。
-// 每个子函数都先看「这一页有没有相关节点」，没有就立刻返回；全部幂等，
-// 只在值真的不同时写 DOM，避免无意义的变更 / 重排。
+// 文案改写：中文 UI → 英文
+// 站点是 SPA，导航会重渲染：MutationObserver 节流后整体重跑。
+// 幂等：只在值真的不同时写 DOM。
 // ─────────────────────────────────────────────────────────────
 
-// tab 的匹配顺序（长词在前），文案本身取自 RENAME_TEXT，避免同一份翻译写两遍。
+// tab 匹配顺序：长词在前；文案取自 RENAME_TEXT。
 // 匹配规则：文字等于标题，或标题后紧跟数字（「歌曲 50」）。
 const TAB_ORDER = [
   '专辑详情', '歌手详情', '相似歌手', '最近爱听', '最近听过',
@@ -131,7 +130,6 @@ function renameSidebarGroup() {
 }
 
 // 页面内 tab（.cmd-tabs-tab）：标题后常带数字 <sup>，只换标题、保留数字。
-// 先跳过要隐藏的那几个（HIDE_TABS_RE），免得白改一遍再藏。
 function renamePageTabs() {
   const tabs = document.querySelectorAll('.cmd-tabs-tab');
   if (!tabs.length) return;
@@ -155,15 +153,7 @@ function renameCommunityPage() {
   if (!root) return;
   const title = root.querySelector('[class*="HeaderWrapper"] .title');
   if (title && title.textContent.trim() === '关注') title.textContent = 'Following';
-  // 「发布」按钮由 SKIN_CSS 的 button:has(.post-icon) 隐藏，JS 不再重复设置内联样式
-}
-
-// 用户主页计数标签：关注 / 粉丝
-function renameUserCounts() {
-  document.querySelectorAll('.sns-cnt .follow, .sns-cnt .fans').forEach((el) => {
-    replaceTextDeep(el, '关注', 'Following', 0);
-    replaceTextDeep(el, '粉丝', 'Followers', 0);
-  });
+  // 「发布」按钮由 SKIN_CSS 的 button:has(.post-icon) 隐藏，别在 JS 里重复设置内联样式
 }
 
 // 底栏弹出的播放列表侧栏（#page_pc_playlist）：标题 + 收藏全部 / 清空
@@ -198,7 +188,7 @@ const SEARCH_PREFIX_RENAME = [
   ['播单：', 'Show: '], ['播单:', 'Show: '],
 ];
 
-// 13 条前缀合成一条正则，只对「命中了才有事可做」的文本节点动手
+// 合成一条正则，只改命中的文本节点。
 const SEARCH_PREFIX_RE = new RegExp(
   SEARCH_PREFIX_RENAME.map(([from]) => from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
   'g'
@@ -219,9 +209,8 @@ function renameSearchPage() {
   });
 }
 
-// 表格表头：`.th` 的 textContent 会混入排序提示（如「标题默认」），
-// 所以直接改里面的叶子 `.title`。只有「专辑」是单数、和 RENAME_TEXT 里的
-// 通用表不同，其余全部复用 RENAME_TEXT。
+// 表格表头：.th 的 textContent 会混入排序提示（如「标题默认」），只改叶子 .title。
+// 只有「专辑」是单数，与 RENAME_TEXT 的通用表不同。
 const TABLE_HEAD_OVERRIDE = { '专辑': 'Album' };
 
 function renameTableHeaders() {
@@ -233,17 +222,17 @@ function renameTableHeaders() {
 }
 
 // 通用扫描：精确文案改名 + 隐藏不要的 tab / 徽标。
-// `.cmd-tabs-tab` 在这里出现一次是有意的：tab 那趟只处理「标题 + 数字」，
-// 而文字恰好等于某个键（例如单独一个「播放」）的 tab 只有这趟能命中。
+// `.cmd-tabs-tab` 在这里重复出现是有意的：那趟只处理「标题 + 数字」，
+// 纯键名 tab（如「播放」）只有这趟能命中。
 const GENERIC_SELECTOR =
   '[role="tab"], .cmd-tabs-tab, .cmd-tag, [class*="TagWrapper"], ' +
   '#contentContainer [class*="Tab"], #contentContainer [class*="Title"], ' +
   'main [class*="Tab"], main [class*="Title"]:not([class*="TitleCell"]), ' +
-  'main [class*="TabSection"] button, main .tag .text, main button, h1, h2, h3';
+  'main [class*="TabSection"] button, main .tag .text, ' +
+  'main button:not([title]):not([aria-label]), h1, h2, h3';
 
-// 「评论 / 收藏者 / 已购」这类隐藏只对**真正的 tab 与徽标容器**生效。
-// 以前是任何命中 GENERIC_SELECTOR 的元素都藏 —— 用户自己的歌单/专辑恰好叫
-// 「评论」「已购专辑」时会被永久隐藏（而且 SPA 复用节点后行内 display:none 会跟着跑）。
+// 「评论 / 收藏者 / 已购」这类隐藏只对真正的 tab 与徽标容器生效。
+// 别扩大到 GENERIC_SELECTOR 全部元素：用户的歌单 / 专辑叫「评论」「已购专辑」时会被隐藏。
 const TAB_SCOPE_SELECTOR =
   '[role="tab"], [role="tablist"], .cmd-tabs, .cmd-tabs-tab, .tag, .cmd-tag, ' +
   '[class*="TagWrapper"], [class*="TabSection"], [class*="Tabs"]';
@@ -256,7 +245,13 @@ function renameGeneric() {
   document.querySelectorAll(GENERIC_SELECTOR).forEach((el) => {
     const text = el.textContent.trim();
     if ((HIDE_TABS_RE.test(text) || HIDE_TAG_RE.test(text)) && isTabish(el)) {
-      if (el.style.display !== 'none') el.style.display = 'none';
+      if (el.style.display !== 'none') {
+        // SPA 复用节点会留住行内 display:none，记下原值供关闭时还原
+        if (!el.hasAttribute('data-hush-display')) {
+          el.setAttribute('data-hush-display', el.style.display);
+        }
+        el.style.display = 'none';
+      }
       return;
     }
     const next = RENAME_TEXT[text];
@@ -270,7 +265,7 @@ function renameGeneric() {
   });
 }
 
-// 底栏小封面：站点给的是 40x40 缩略图，而显示框是 60x60 —— 放大 1.5 倍必然糊。
+// 底栏小封面：站点给 40x40 缩略图，显示框 60x60。
 // 用共享的 imageThumbUrl 换成 200x200（幂等；站点重渲染写回低清时下一次 syncUi 再补）。
 const BAR_COVER_SIZE = 200;
 
@@ -282,13 +277,20 @@ function upscaleBarCover() {
   });
 }
 
+// 别删：关闭时还原 ui.js 隐藏过的 tab / 徽标，行内 display:none 会随 SPA 节点复用留下。
+function restoreHiddenUi() {
+  document.querySelectorAll('[data-hush-display]').forEach((el) => {
+    el.style.display = el.getAttribute('data-hush-display') || '';
+    el.removeAttribute('data-hush-display');
+  });
+}
+
 function applyRenames() {
   upscaleBarCover();
   renameSidebarEntries();
   renameSidebarGroup();
   renamePageTabs();
   renameCommunityPage();
-  renameUserCounts();
   renameQueueSheet();
   renameTimestamps();
   renameSearchPage();

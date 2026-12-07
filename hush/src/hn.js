@@ -17,6 +17,8 @@
 
 const STORAGE_KEY = HUSH_KEYS.hn;
 const STYLE_ID = 'hush-hn-style';
+// document_start 时 chrome.storage 尚未返回，只能靠同源镜像预判，避免关态先闪深色。
+const MIRROR_KEY = 'hush-hn-mirror';
 
 const HN_ORANGE = '#ff6600'; // 标志性橙色，保留
 const HN_ORANGE_TEXT = '#ff8a3d'; // 深色底上更易读的橙色（评论链接）
@@ -150,18 +152,20 @@ function removeStyle() {
 
 function enable() {
   applyStyle();
+  lsSet(MIRROR_KEY, '1');
 }
 
 function disable() {
   removeStyle();
+  lsSet(MIRROR_KEY, '0');
 }
 
 function getConfig() {
   return readHushConfig(STORAGE_KEY);
 }
 
-// 先挂样式（默认开启），避免深色晚一拍造成闪白；随后读到关闭再摘掉。
-applyStyle();
+// 没写过镜像（首次安装 / 刚升级）按「开」算：插件默认就是开的，别让它先闪一下浅色。
+if (lsGet(MIRROR_KEY) !== '0') applyStyle();
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'updateHnConfig') {

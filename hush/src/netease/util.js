@@ -1,10 +1,5 @@
-// Hush — 共享小工具
-//
-// **必须最先加载**（manifest 里排在 theme.js 之前），只装纯函数和常量：
-// 无 DOM 副作用、无状态、不依赖其它文件。这样 theme/ui/backdrop/player/boot
-// 之间就不用靠「谁先加载」来约定，同名实现也只有这一份。
-//
-// 这里不写业务逻辑 —— 业务各自留在自己的模块里。
+// Hush — 共享小工具：必须先加载（manifest 里排在 theme.js 之前）。
+// 只装纯函数与常量，无 DOM 副作用 / 状态 / 依赖；同名实现只此一份，不写业务逻辑。
 
 // '#rrggbb' / '#rgb' → 'r, g, b'（给 rgba() 拼透明度用）；解析失败回落到 fallback。
 function hexToRgbParts(hex, fallback) {
@@ -20,9 +15,7 @@ function clampNum(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
 
-// 观察器的目标列表是否与上次一致（一致 = 不用重建）。
-// 全部调用点都写成 `if (observerStale(...)) return;` 之外的反向判断，
-// 这里保持「true = 目标变了」这个语义，别再改回去。
+// true = 观察目标变了。别反转语义：调用点都按这个方向判断。
 function observerStale(observer, targets, els) {
   return (
     !observer ||
@@ -31,12 +24,9 @@ function observerStale(observer, targets, els) {
   );
 }
 
-// 网易图床的缩略图改写：thumbnail=40y40 与 param=140y140 两种写法都有。
-// **只改本来就带尺寸参数的 URL**，不凭空往 URL 里拼参数：
-//   · 带签名的 CDN / 播客外链图拼参数会 404；
-//   · 凭空拼的 `?imageView=&thumbnail=` 也无法保证图片响应带 CORS 头，
-//     而背景那张图是 crossOrigin 加载的（失败会让背景与进度条颜色一起停住）。
-// 拿不到更小的图最多是多下几百 KB，比整条采色链断掉划算。
+// 网易图床缩略图：thumbnail=40y40 与 param=140y140 两种写法都有。
+// 只改本来就带尺寸参数的 URL，别凭空拼参数：签名 CDN / 播客外链会 404；
+// 凭空拼的 imageView / thumbnail 不保证 CORS，背景图是 crossOrigin 加载的。
 const IMG_SIZE_RE = /([?&](?:thumbnail|param)=)(\d+y\d+)/gi;
 const NETEASE_IMG_HOST_RE = /(^|\.)(126\.net|127\.net|163\.com|netease\.com)$/i;
 
@@ -54,25 +44,51 @@ function imageThumbUrl(src, size) {
   return src.replace(IMG_SIZE_RE, (m, head, cur) => (cur === want ? m : head + want));
 }
 
-// 存储 key 只写一份：改名字要同时改 popup 与 content script，写两处迟早漏。
+// 存储 key 只写一份：改名要同步 popup 与 content script。
 const HUSH_KEYS = {
   netease: 'netease-hider-enabled',
   hn: 'hn-hider-enabled',
 };
 
-// 读配置的健壮版：扩展刚更新/被禁用时 chrome.storage 可能不存在或报错，
-// 回调里 result 也可能是 undefined —— 这两种情况都要回落到默认值，
-// 否则 await 永不 resolve，页面停在「深色但没皮肤」的半死状态。
+// localStorage 在沙箱 / 禁用第三方 cookie 时会抛异常：首帧预判与回写都不能因此中断，失败按未写过（null）处理。
+function lsSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (e) {
+    /* ignore */
+  }
+}
+function lsGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+// 扩展更新 / 禁用时 chrome.storage 可能不存在、报错或永不回调：
+// 超时也要回落默认值，否则 await 挂住，页面停在「深色但没皮肤」的半死状态。
+const HUSH_CONFIG_TIMEOUT_MS = 1000;
+
 function readHushConfig(key) {
   const fallback = { enabled: true };
   return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    // 上下文失效时回调可能根本不来，超时后也要让初始化继续。
+    const timer = setTimeout(() => done(fallback), HUSH_CONFIG_TIMEOUT_MS);
     try {
       chrome.storage.sync.get(key, (result) => {
-        if (chrome.runtime.lastError || !result) return resolve(fallback);
-        resolve(result[key] || fallback);
+        if (chrome.runtime.lastError || !result) return done(fallback);
+        done(result[key] || fallback);
       });
     } catch (e) {
-      resolve(fallback);
+      done(fallback);
     }
   });
 }
