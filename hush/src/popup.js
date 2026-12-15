@@ -1,18 +1,14 @@
-// Hush — popup：读配置 → 绑点击 → 存 → 通知当前标签页；材质 / 动画都在 popup.html 的 CSS。
-// 主题色来自 netease/omarchy-theme.js（theme-sync.sh 生成）。
-// 存储 key 与配置读取一律走 netease/util.js（HUSH_KEYS / readHushConfig，带错误回落）：
-// classic script 共享全局作用域，chrome.storage 可能不存在（如扩展刚更新）。
+// Hush — popup：读配置 → 绑点击 → 存 → 通知当前标签页；材质 / 动画在 popup.html。
+// 存储 key 与配置读取来自 netease/util.js（HUSH_KEYS / readHushConfig，带错误回落）；classic script 共享全局作用域。
 
 const neteaseBtn = document.getElementById('neteaseBtn');
 const hnBtn = document.getElementById('hnBtn');
 
-// popup 是独立文档，主题色要自己写进 CSS 变量。
-// 兜底值在 CSS :root；这里写 bg / fg / 由 fg 算出的描边。
+// popup 是独立文档，主题色要自己写进 CSS 变量；兜底值在 CSS :root。
 function applyThemeVars() {
   if (typeof HUSH_THEME === 'undefined') return;
   const root = document.documentElement.style;
   root.setProperty('--hush-bg', HUSH_THEME.background);
-  root.setProperty('--hush-fg', HUSH_THEME.foreground);
   root.setProperty(
     '--hush-hairline',
     `rgba(${hexToRgbParts(HUSH_THEME.foreground, '202, 211, 245')}, 0.1)`

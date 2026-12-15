@@ -1,18 +1,10 @@
-// Hush — 背景层
-// vendor/amlbg.js（AGPL-3.0）不要手改，这里只接线。
+// Hush — 背景层（vendor/amlbg.js 不要手改，这里只接线）
 // 对外：startBackdrop / stopBackdrop / updateBackdropCover / kickBackdrop / applyBackdropTuning。
-
-// ─────────────────────────────────────────────────────────────
-// 整页背景：amlbg 把当前封面喂给动画 mesh。
-// 封面用 512×512 缩略图；必须自己 new Image() + crossOrigin 加载，
-// 因为 amlbg 要读像素做调色板，页面那张 img 跨域无 CORS 会污染 canvas。
-// 采样色写给 --hush-track-color / --hush-track-rgb，见 applyTrackColor()。
-// ─────────────────────────────────────────────────────────────
+// 整页背景：amlbg 把当前封面喂给动画 mesh；封面用 512 缩略图，必须自己 new Image() + crossOrigin
+// （amlbg 要读像素，页面 img 跨域无 CORS 会污染 canvas）；采样色写 --hush-track-color / --hush-track-rgb。
 const BACKDROP_ID = 'hush-backdrop';
 
-// ─────────────────────────────────────────────────────────────
 // 可调档位：只改这几个常量，别散落到后面。
-// ─────────────────────────────────────────────────────────────
 const BACKDROP_FPS = 60;
 const BACKDROP_RENDER_SCALE = 0.85;
 // speed 是 amlbg 的 time 增量倍率。
@@ -77,10 +69,7 @@ function backdropCoverSrc(targets) {
 // 复用采样画布；两次采样共用，各自设尺寸。
 let sampleCanvas = null;
 function sampleCtx(n) {
-  if (!sampleCanvas) {
-    sampleCanvas = document.createElement('canvas');
-    sampleCanvas.getContext('2d', { willReadFrequently: true });
-  }
+  if (!sampleCanvas) sampleCanvas = document.createElement('canvas');
   sampleCanvas.width = n;
   sampleCanvas.height = n;
   return sampleCanvas.getContext('2d', { willReadFrequently: true });
@@ -113,11 +102,8 @@ function artworkStats(img) {
   }
 }
 
-// ─────────────────────────────────────────────────────────────
-// 进度条：站点全屏底栏滑块内联 --track-color，普通底栏用固定色；
-// SKIN_CSS 用 --hush-track-color 统一盖掉 .track。
+// 进度条：站点全屏滑块内联 --track-color、普通底栏用固定色；skinCss() 用 --hush-track-color 统一盖掉 .track。
 // 取色用饱和度加权圆平均，丢弃近白 / 近黑；无彩度封面回落平均色。
-// ─────────────────────────────────────────────────────────────
 function rgbToHsl(r, g, b) {
   r /= 255;
   g /= 255;
@@ -300,9 +286,8 @@ function amlbgCtor() {
   return typeof ctor === 'function' ? ctor : null;
 }
 
-// 配色两档：普通页低饱和（1.15）/ 压暗随 lum；全屏高饱和（1.9）/ 压暗随 chroma。
-// 全屏里站点那层 25% 黑纱已被摘掉，scrim 是唯一变量。
-// 过渡用 rAF 逐帧改 parameters，别直接 setParameters 跳变。
+// 配色两档：普通页低饱和 / 压暗随 lum；首页与全屏共用亮背景档（几乎不压暗，让 mesh 透出来）。
+// 全屏里站点 25% 黑纱已摘除；过渡用 rAF 逐帧改 parameters，别直接 setParameters 跳变。
 let tuneRaf = 0;
 let tuneTarget = null;
 const TUNE_KEYS = ['blackScrim', 'saturationScale', 'brightness'];
@@ -359,18 +344,20 @@ function tweenBackdropParams(target, duration) {
 // 不能等类被摘掉。
 function applyBackdropTuning(vinylOverride) {
   if (!backdrop) return;
-  // hush-vinyl-leaving 过渡中不算全屏，否则 360ms 内换歌 / 恢复播放会跳回全屏档。
+  // hush-vinyl-leaving 过渡中不算全屏，否则换歌 / 恢复播放会跳回全屏档。
   const vinyl = typeof vinylOverride === 'boolean'
     ? vinylOverride
     : document.documentElement.classList.contains('hush-vinyl-active') &&
       !document.documentElement.classList.contains('hush-vinyl-leaving');
   const lum = backdropLum;
   const chroma = backdropChroma;
-  const target = vinyl
+  const bareCover = vinyl || (typeof homePageActive === 'function' && homePageActive());
+  const target = bareCover
     ? {
-        blackScrim: clampNum(0.28 + chroma * 0.36, 0.28, 0.62),
-        saturationScale: 1.9,
-        brightness: 1.02,
+        // 首页 / 全屏共用：几乎不压暗，让 mesh 透出来当「亮背景」
+        blackScrim: clampNum(0.06 + chroma * 0.16, 0.06, 0.26),
+        saturationScale: 1.75,
+        brightness: 1.08,
       }
     : {
         blackScrim: clampNum(0.56 + lum * 0.22, 0.56, 0.8),
@@ -380,14 +367,10 @@ function applyBackdropTuning(vinylOverride) {
   tweenBackdropParams(target, 320);
 }
 
-// ─────────────────────────────────────────────────────────────
-// 播放联动：在播 → 流动；暂停 → 冻结并补帧。
-// 隔离世界读不到站点 store；按 audio → mediaSession → 按钮猜，拿不到当作在播。
-// 媒体事件用捕获阶段（play / pause 不冒泡）+ 按钮 MutationObserver + 1.5s 轮询。
-// 冻结 = pause() + 补帧；画布只在尺寸变化时清空，resize / 重新可见要 renderOnce(0)。
-// ─────────────────────────────────────────────────────────────
-const PLAY_STATE_BUTTON = 'button.play-pause-btn, [id="btn_pc_minibar_play"]';
+// 播放联动：在播 → 流动；暂停 → 冻结并补帧。隔离世界读不到站点 store，按 audio → mediaSession → 按钮猜，拿不到当在播。
+// 媒体事件用捕获阶段（play / pause 不冒泡）+ 按钮 MutationObserver + 1.5s 轮询；resize / 重新可见要 renderOnce(0)。
 const PLAY_STATE_POLL = 1500;
+const PLAYBACK_EVENTS = ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'];
 
 let playStateTimer = 0;
 let canvasResizeObserver = null;
@@ -433,7 +416,7 @@ function mediaPaused() {
 
 function buttonPaused() {
   // 普通 / 全屏两套按钮；不可见的那套常留旧图标，会给相反答案，只取可见的。
-  const all = document.querySelectorAll(PLAY_STATE_BUTTON);
+  const all = document.querySelectorAll(PLAY_PAUSE_SELECTOR);
   let btn = null;
   for (let i = 0; i < all.length; i++) {
     const el = all[i];
@@ -513,14 +496,17 @@ function setBackdropFrozen(frozen) {
 }
 
 function syncPlaybackState() {
-  if (!backdrop) return;
   const running = playerRunning();
+  // 全屏封面的大小跟着播放状态走（播放 1 / 暂停 0.67）：只在 <html> 上挂一个类，CSS 自己过渡。
+  // 必须在 backdrop 的空判断之前：背景没建起来时这个也要对。拿不准（null）当在播。
+  document.documentElement.classList.toggle('hush-playing', running !== false);
+  if (!backdrop) return;
   setBackdropFrozen(running === false); // 拿不准（null）→ 不冻结
 }
 
 // 站点是 SPA：底栏会整棵换掉，观察器要跟着换目标。
 function ensurePlayStateObserver() {
-  const els = Array.prototype.slice.call(document.querySelectorAll(PLAY_STATE_BUTTON));
+  const els = Array.prototype.slice.call(document.querySelectorAll(PLAY_PAUSE_SELECTOR));
   if (!observerStale(playStateObserver, playStateTargets, els)) return;
   if (playStateObserver) playStateObserver.disconnect();
   playStateObserver = null;
@@ -556,7 +542,7 @@ function startPlaybackSync() {
   if (!playStateEventsBound) {
     playStateEventsBound = true;
     // 媒体事件不冒泡，用捕获阶段在 document 上收
-    ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach((type) =>
+    PLAYBACK_EVENTS.forEach((type) =>
       document.addEventListener(type, syncPlaybackState, true)
     );
     window.addEventListener('resize', onBackdropResize);
@@ -572,6 +558,7 @@ function startPlaybackSync() {
 
 function stopPlaybackSync() {
   backdropFrozen = false;
+  document.documentElement.classList.remove('hush-playing');
   if (canvasResizeObserver) {
     canvasResizeObserver.disconnect();
     canvasResizeObserver = null;
@@ -587,7 +574,7 @@ function stopPlaybackSync() {
   playStateTargets = [];
   if (playStateEventsBound) {
     playStateEventsBound = false;
-    ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach((type) =>
+    PLAYBACK_EVENTS.forEach((type) =>
       document.removeEventListener(type, syncPlaybackState, true)
     );
     window.removeEventListener('resize', onBackdropResize);
@@ -596,6 +583,9 @@ function stopPlaybackSync() {
 }
 
 function startBackdrop() {
+  // 播放状态同步（背景冻结 + 全屏封面大小）跟背景画布无关：画布建不起来也要跑，
+  // 所以放在最前面，别等 WebGL 初始化成功。
+  startPlaybackSync();
   if (backdrop) return;
   const Ctor = amlbgCtor();
   if (!Ctor) {
@@ -629,8 +619,10 @@ function startBackdrop() {
   }
   host.classList.add('hush-on');
   backdrop.play();
+  // 画布一建起来就先按当前场景（首页 / 全屏 / 普通页）调好配色：
+  // 首次同步可能早于画布创建，那一次 tuning 是空跑的，不能只依赖换封面时补。
+  applyBackdropTuning();
   updateBackdropCover();
-  startPlaybackSync();
 }
 
 function stopBackdrop() {
@@ -707,5 +699,3 @@ function kickBackdrop() {
   };
   backdropKickTimer = window.setTimeout(tick, 900);
 }
-
-

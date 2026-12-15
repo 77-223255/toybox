@@ -2,17 +2,18 @@
 // 中文 UI → 英文、隐藏不要的 tab 与徽标。纯 DOM 改写、幂等。
 // 由 boot.js 的 syncUi() 在站点重渲染后节流重跑。
 
-// ─────────────────────────────────────────────────────────────
-// 侧栏改名：关注 / 喜欢 / 收藏（栏目内页标题同步改）
-// 站点是 SPA，导航会重渲染：MutationObserver 节流后重跑；不用 TreeWalker。
-// ─────────────────────────────────────────────────────────────
+// 侧栏改名：关注 / 喜欢 / 收藏（栏目内页标题同步改）；SPA 重渲染后由 MutationObserver 节流重跑，不用 TreeWalker。
 
 // 侧栏分组标题（带数量，如「创建的歌单 23」）→ 英文分区标题（保留数量）
-const SIDEBAR_GROUP = { from: '创建的歌单', to: 'PLAYLISTS' };
-// 侧栏三条复用 RENAME_TEXT。
+const SIDEBAR_GROUPS = [
+  ['创建的歌单', 'Playlists'],
+  ['收藏的歌单', 'Saved Playlists'],
+];
+// 侧栏四条复用 RENAME_TEXT。
 // 通用 UI 文案 → English（Apple Music 式 Title Case；不含歌名 / 专辑名等动态内容）
 const RENAME_TEXT = {
   // 侧栏 / 页面大标题
+  '推荐': 'Home',
   '我喜欢的音乐': 'Favorites',
   '我的收藏': 'Collection',
   '我的关注': 'Following',
@@ -63,12 +64,12 @@ const RENAME_TEXT = {
   '纯音乐': 'Instrumental',
 };
 const SIDEBAR_RENAME = [
+  ['#recommend', '推荐'],
   ['#community', '我的关注'],
   ['#myFavoriteMusic', '我喜欢的音乐'],
   ['#myFavorite', '我的收藏'],
 ].map(([sel, key]) => [sel, RENAME_TEXT[key] || key]); // 查不到就保留原文，别渲染 undefined
-// 「评论 / 收藏者 / 已购专辑」标签（tab）无稳定类名，按文字匹配（允许尾部计数）
-// 站点会渲染成「评论 1.2万」「收藏者 3,214」这种带千分位 / 万字的计数，一并认。
+// 「评论 / 收藏者 / 收藏专辑」标签（tab）无稳定类名，按文字匹配（允许尾部计数，如「评论 1.2万」）；
 // 已购* 由 HIDE_TAG_RE 覆盖，别在这里重复枚举。
 const HIDE_TABS_RE = /^(评论|收藏者|收藏专辑)\s*[\d.,]*(万|亿|w|k|\+)?$/i;
 // 小徽标：只藏「已购」；别藏 VIP / 音质 SQ 标识。
@@ -91,13 +92,9 @@ function replaceTextDeep(el, from, to, depth) {
   return false;
 }
 
-// ─────────────────────────────────────────────────────────────
-// 文案改写：中文 UI → 英文
-// 站点是 SPA，导航会重渲染：MutationObserver 节流后整体重跑。
-// 幂等：只在值真的不同时写 DOM。
-// ─────────────────────────────────────────────────────────────
+// 文案改写：中文 UI → 英文；SPA 重渲染后整体重跑，只在值真的不同时写 DOM（幂等）。
 
-// tab 匹配顺序：长词在前；文案取自 RENAME_TEXT。
+// tab 匹配顺序：长词在前；文案取自 RENAME_TEXT / TAB_EXTRA。
 // 匹配规则：文字等于标题，或标题后紧跟数字（「歌曲 50」）。
 const TAB_ORDER = [
   '专辑详情', '歌手详情', '相似歌手', '最近爱听', '最近听过',
@@ -106,13 +103,13 @@ const TAB_ORDER = [
   '关注', '最近一周', '所有时间',
 ];
 // tab 里个别标题和通用文案不同（不能复用 RENAME_TEXT 的那份翻译）
-const TAB_EXTRA = { '专辑详情': 'Details', '关注': 'Following' };
+const TAB_EXTRA = { '专辑详情': 'Details' };
 
 function tabLabel(zh) {
   return TAB_EXTRA[zh] || RENAME_TEXT[zh];
 }
 
-// 侧栏 tab：只改标题文字，保留数量（「创建的歌单 23」→「PLAYLISTS 23」）
+// 侧栏 tab：只改标题文字，保留数量（「创建的歌单 23」→「Playlists 23」）
 function renameSidebarEntries() {
   SIDEBAR_RENAME.forEach(([sel, label]) => {
     const item = document.querySelector(sel);
@@ -123,10 +120,14 @@ function renameSidebarEntries() {
 }
 
 function renameSidebarGroup() {
-  const title = document.querySelector('[class*="LeftScrollContainer"] [class*="TitleContent"]');
-  if (title && title.textContent.indexOf(SIDEBAR_GROUP.from) !== -1) {
-    replaceTextDeep(title, SIDEBAR_GROUP.from, SIDEBAR_GROUP.to, 0);
-  }
+  document.querySelectorAll('[class*="LeftScrollContainer"] [class*="TitleContent"]').forEach((title) => {
+    for (const [from, to] of SIDEBAR_GROUPS) {
+      if (title.textContent.indexOf(from) !== -1) {
+        replaceTextDeep(title, from, to, 0);
+        break;
+      }
+    }
+  });
 }
 
 // 页面内 tab（.cmd-tabs-tab）：标题后常带数字 <sup>，只换标题、保留数字。
@@ -153,7 +154,7 @@ function renameCommunityPage() {
   if (!root) return;
   const title = root.querySelector('[class*="HeaderWrapper"] .title');
   if (title && title.textContent.trim() === '关注') title.textContent = 'Following';
-  // 「发布」按钮由 SKIN_CSS 的 button:has(.post-icon) 隐藏，别在 JS 里重复设置内联样式
+  // 「发布」按钮由 skinCss() 的 button:has(.post-icon) 隐藏，别在 JS 里重复设置内联样式
 }
 
 // 底栏弹出的播放列表侧栏（#page_pc_playlist）：标题 + 收藏全部 / 清空
@@ -222,8 +223,7 @@ function renameTableHeaders() {
 }
 
 // 通用扫描：精确文案改名 + 隐藏不要的 tab / 徽标。
-// `.cmd-tabs-tab` 在这里重复出现是有意的：那趟只处理「标题 + 数字」，
-// 纯键名 tab（如「播放」）只有这趟能命中。
+// .cmd-tabs-tab 重复出现是有意的：纯键名 tab（如「播放」）只有这趟能命中。
 const GENERIC_SELECTOR =
   '[role="tab"], .cmd-tabs-tab, .cmd-tag, [class*="TagWrapper"], ' +
   '#contentContainer [class*="Tab"], #contentContainer [class*="Title"], ' +

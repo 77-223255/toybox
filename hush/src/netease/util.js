@@ -50,6 +50,9 @@ const HUSH_KEYS = {
   hn: 'hn-hider-enabled',
 };
 
+// 两套底栏共用的播放 / 暂停按钮选择器（backdrop.js 与 player.js 共用）。
+const PLAY_PAUSE_SELECTOR = 'button.play-pause-btn, [id="btn_pc_minibar_play"]';
+
 // localStorage 在沙箱 / 禁用第三方 cookie 时会抛异常：首帧预判与回写都不能因此中断，失败按未写过（null）处理。
 function lsSet(key, value) {
   try {

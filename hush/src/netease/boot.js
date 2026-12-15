@@ -1,14 +1,6 @@
-// Hush — 网易云 Content Script 入口（popup 的单个 ON/OFF 开关控制）
-//   1) 换肤：页面脚本执行前写 localStorage.currentTheme = "dark"，再用 <style>!important 覆盖 token
-//   2) 隐藏 UI（侧栏栏目 / logo / 账户区 / 评论 / 已购徽标 / 高潮圆点；收藏只在底栏隐藏，VIP 与音质标识保留）
-//   3) 中文 UI → 英文（侧栏栏目 / tab / 表头 / 搜索页前缀），见 ui.js
-//   4) 封面驱动的整页背景（vendor/amlbg.js），见 backdrop.js
-//   5) 热区显隐 / 全屏只留居中封面 / 方向键播放 / Esc 退出，见 player.js
-// 约定：不动会随构建变化的哈希类名，只用稳定 ID / 未混淆语义类名 / 前缀属性选择器。
-// manifest.json 按以下顺序加载，共享 isolated world 全局作用域：
-//   omarchy-theme.js 当前 Omarchy 主题色（theme-sync.sh 生成）
-//   theme.js / ui.js / backdrop.js / player.js / boot.js（本条：生命周期与开关）
-// ─────────────────────────────────────────────────────────────
+// Hush — 网易云 Content Script 入口（popup 单个 ON/OFF 开关控制）
+// 换肤 / 隐藏 UI / 英文化（ui.js）/ 封面背景（backdrop.js）/ 首页亮档（home.js）/ 全屏与热区（player.js）。
+// manifest.json 按以下顺序加载，共享 isolated world 全局作用域；不动哈希类名，只用稳定 ID / 语义类名 / 前缀选择器。
 
 // 站点是 SPA：任何 DOM 变化都节流 400ms 后整体重跑一次
 let uiObserver = null;
@@ -18,6 +10,8 @@ let uiTimer = 0;
 function syncCover() {
   ensureBackdropWatcher();
   updateBackdropCover();
+  // 进出首页要换背景配色档；轻路径（底栏在动）也可能跨路由，所以挂在两条路径都会走的这里
+  if (typeof syncHomeBackdrop === 'function') syncHomeBackdrop();
 }
 
 function syncUi() {
@@ -25,6 +19,8 @@ function syncUi() {
   // 观察目标随换页 / 重渲染变化，每次重跑都同步一遍
   ensureVinylObserver();
   syncCover();
+  // 全屏箭头：document_start 时 body 还没出来，等它有了再建
+  if (typeof ensureVinylNavEl === 'function') ensureVinylNavEl();
   // 顶栏热区的几何缓存：只有 HeaderRow 换了元素才作废（别每 400ms 强制布局）
   if (typeof syncHeaderSpanTarget === 'function') syncHeaderSpanTarget();
   // 底栏 / 侧栏节点可能整块重挂：补一遍 inert（焦点链）
@@ -68,7 +64,7 @@ function startUiSync() {
       uiLight = true; // 下一窗口默认按「都是底栏」起步，由第一批 records 决定
       if (document.hidden) return; // 后台标签页不扫，可见时 onUiVisibility 会补
       if (light) {
-        // 轻路径：底栏封面（会写回 40y40）+ 封面/背景 + 进度条颜色
+        // 轻路径：底栏封面（站点会写回 40y40）+ 封面 / 背景 + 进度条颜色
         if (typeof upscaleBarCover === 'function') upscaleBarCover();
         syncCover();
         return;
@@ -107,14 +103,30 @@ function stopUiSync() {
 
 // 本次页面加载里皮肤是否已挂上（决定关闭时是否恢复原样）。
 let skinOn = false;
+let enableWait = null;
 
 function enable() {
+  // document_start 时 <html> 可能还没被解析出来（storage 回调偶尔早于它）：等根元素一出现立刻继续，
+  // 否则 applySkin() 往 null 上 appendChild 会抛异常，整个 enable 后面全部不执行（箭头 / 封面点击就是这样丢的）。
+  if (!document.documentElement) {
+    if (!enableWait) {
+      enableWait = new MutationObserver(() => {
+        if (!document.documentElement) return;
+        enableWait.disconnect();
+        enableWait = null;
+        enable();
+      });
+      enableWait.observe(document, { childList: true });
+    }
+    return;
+  }
   skinOn = true;
   applySkin();
   applyDarkTheme();
   startUiSync();
   startHotZones();
   startKeyboard();
+  startVinylNav();
   startBackdrop();
   kickBackdrop();
   lsSet(MIRROR_KEY, '1');
@@ -134,6 +146,7 @@ function disable() {
   stopVinylObserver();
   stopHotZones();
   stopKeyboard();
+  stopVinylNav();
   stopBackdrop();
   lsSet(MIRROR_KEY, '0');
 }

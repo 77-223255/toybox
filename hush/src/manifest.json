@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Hush",
-  "version": "7.5.0",
-  "description": "Hush — glassy dark Netease WebPlayer with an English sidebar and tabs, a cover-coloured backdrop that flows while playing, a minimal full-screen view and arrow-key playback; plus dark, large-type Hacker News.",
+  "version": "7.7.16",
+  "description": "Hush — glassy dark Netease WebPlayer with an English sidebar, a cover-coloured flowing backdrop, a minimal full-screen view with arrow-key playback, plus dark, large-type Hacker News.",
   "permissions": [
     "activeTab",
     "storage"
@@ -15,6 +15,7 @@
         "netease/util.js",
         "netease/theme.js",
         "netease/ui.js",
+        "netease/home.js",
         "netease/backdrop.js",
         "netease/player.js",
         "netease/boot.js"

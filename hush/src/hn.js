@@ -1,19 +1,6 @@
-// Hush — Hacker News Content Script
-//
-// 由 popup 里的橙色按钮控制：把 news.ycombinator.com 换成深色主题，
-// 并整体调大字号（首页 + 帖子页 + 评论页，评论自然也在内）。
-//
-// 站点是上古的 table 布局，颜色一部分写在 CSS、一部分写在 bgcolor 属性上，
-// 所以这里统一用 !important 压过去。**橙色是 Hacker News 的标志，必须保留**：
-// 顶部导航条是 <td bgcolor="#ff6600">，我们只改 #hnmain（内容底色），
-// 绝不碰那一格的背景，橙色原样保留；另外把「More」链接和评论里的链接
-// 也沿用品牌橙，作为深色下的强调色。
-//
-// 关键结构：
-//   #hnmain（内容表，bgcolor=#f6f6ef）
-//     └ tr:first-child > td[bgcolor=#ff6600]  ← 顶栏，保持橙色，不动
-//     └ tr > td → 列表 / 帖子 / 评论（td.default / .comment / .commtext / .comhead）
-//   首页标题：.title / .titleline > a；元信息：.subtext
+// Hush — Hacker News Content Script（popup 橙色按钮控制）：深色 + 大字号。
+// 站点是上古 table 布局，颜色有 CSS 也有 bgcolor 属性，统一用 !important 压过。
+// 橙色是 HN 的标志必须保留：顶栏是 <td bgcolor="#ff6600">，只改 #hnmain 与链接色，绝不碰顶栏背景。
 
 const STORAGE_KEY = HUSH_KEYS.hn;
 const STYLE_ID = 'hush-hn-style';

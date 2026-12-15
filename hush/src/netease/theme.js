@@ -1,7 +1,5 @@
 // Hush — 主题层
-// 由 popup 的 ON/OFF 开关经 boot.js 的 enable() / disable() 驱动。
-// 换肤 / 隐藏 UI / 背景 mesh（amlbg，WebGL2）/ 侧栏、顶栏、底栏热区。
-// 全屏页会在容器上重定义整套 token，主题规则的选择器要并上那个容器。
+// 由 boot.js 的 enable() / disable() 驱动；全屏页在容器上重定义 token，规则要并上那个容器。
 // 不动会随构建变化的哈希类名，只用稳定 ID / 未混淆语义类名 / 前缀属性选择器。
 
 // ── 主题色板：Apple Music 深色（#000 底 + 近黑面；强调色取当前封面色）──
@@ -21,8 +19,7 @@ const TRACK_COLOR = `var(--hush-track-color, ${ACCENT_HEX})`;
 const TRACK_RGB = `var(--hush-track-rgb, ${ACCENT_FILL})`;
 
 // ── 毛玻璃：全局统一底色 / 模糊 / 高光边 / 阴影，只有一层 backdrop-filter ──
-// 底色 = Omarchy 主题 background + 封面色淡染。别在这里写死浓度（在 omarchy-theme.js 调）。
-// 不要在规则里再写一次性数值。
+// 底色 = Omarchy 主题 background + 封面色淡染，浓度只在 omarchy-theme.js 调；规则里不写一次性数值。
 // 全屏底栏不要玻璃，玻璃规则限定在非全屏。
 const GLASS_FILL = `rgba(${hexToRgbParts(HUSH_THEME.background)}, ${HUSH_THEME.glassFillAlpha})`;
 const GLASS_TINT = `rgba(${TRACK_RGB}, ${HUSH_THEME.glassTintAlpha})`;
@@ -40,10 +37,7 @@ const DRAWER_TIME = '0.32s';
 const DRAWER_EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
 const DRAWER_MOTION = `${DRAWER_TIME} ${DRAWER_EASE}`;
 
-// 玻璃组件只报选择器，质感参数来自上面那组常量。
-// 新增玻璃面时不要再手抄模糊数值（否则会与 GLASS_BLUR = blur(20px) 不一致）。
-// 淡染 alpha 为 0 时透明，关掉它只改 omarchy-theme.js 的 glassTintAlpha。
-// edge 传 0 的面不要高光边，免得同一规则里 border 写两遍。
+// 新增玻璃面只报选择器，质感参数来自上面常量；edge 传 0 的面不要高光边，免得 border 写两遍。
 function glassRule(selectors, extra, edge = GLASS_EDGE) {
   return `${selectors} {
     background-color: ${GLASS_FILL} !important;
@@ -55,24 +49,25 @@ function glassRule(selectors, extra, edge = GLASS_EDGE) {
   }`;
 }
 
+// 全站字体：直接交给 Chrome 的系统字体通用族，再退回 sans-serif。
+const FONT_STACK = 'system-ui, sans-serif';
+
 let skinCssCache = '';
 
-// 惰性构造：开关关着时不构建这张 40KB+ 的样式表。
+// 惰性构造：开关关着时不构建样式表。
 function skinCss() {
   if (skinCssCache) return skinCssCache;
   skinCssCache = `
   /* Hush · 网易云 WebPlayer 定制皮肤；选择器优先级：稳定 ID > 未混淆语义类名 > 前缀属性选择器。
      注意：这是模板字符串，注释里不能出现反引号，否则字符串会被提前截断。 */
-  /* background 简写已把 image 归 none，无需再写一遍 background-image。 */
 
-  /* ── 字体：全站浏览器默认 sans-serif（站点写死的字体栈 + dolphin 数字字体都换掉） ── */
+  /* ── 字体：全站统一走 Chrome 的系统字体（system-ui），站点写死的字体栈 + dolphin 数字字体都一起换掉 ── */
   html body,
   html body * {
-    font-family: sans-serif !important;
+    font-family: ${FONT_STACK} !important;
   }
 
-  /* ── 隐藏用不到的站点 UI：侧栏栏目 #recommend 推荐 / #choice 精选 / #audio 播客 / #privateFm 漫游 / #historyPlaylist 最近播放 / #myAudio 我的播客（保留 #community #myFavoriteMusic #myFavorite，只藏导航入口不藏页面）；左上角 logo #topArea；右上角账户条 div[class^="Bar_"] + 消息/设置/换肤 ── */
-  #recommend,
+  /* ── 隐藏用不到的站点 UI：侧栏栏目 #choice 精选 / #audio 播客 / #privateFm 漫游 / #historyPlaylist 最近播放 / #myAudio 我的播客（保留 #recommend 首页 #community #myFavoriteMusic #myFavorite，只藏导航入口不藏页面）；左上角 logo #topArea；右上角账户条 div[class^="Bar_"] + 消息/设置/换肤 ── */
   #choice,
   #audio,
   #privateFm,
@@ -92,12 +87,19 @@ function skinCss() {
     min-height: 0 !important;
   }
 
+  /* ── 首页（推荐页 #page_pc_home）整页藏掉：用户不要首页的任何内容，也不放封面，只留亮色 mesh 背景。
+     藏直系子节点而不是 display:none 整页：站点 keep-alive 卸载页面时节点自然消失，也省得判断路由。 ── */
+  #page_pc_home > * {
+    display: none !important;
+  }
+
   /* ── 侧边栏：毛玻璃（覆盖在内容上的抽屉，见下面「悬浮抽屉」那段） ── */
   ${glassRule('html body #contentContainer', '', '0')}
   [class*="LeftScrollContainer"] {
     background: transparent !important;
   }
-  /* 三个栏目：去掉前面的图标；「喜欢」后面那个心形装饰也去掉 */
+  /* 四个栏目：去掉前面的图标；「喜欢」后面那个心形装饰也去掉 */
+  #recommend [class*="IconWrapper"],
   #community [class*="IconWrapper"],
   #myFavoriteMusic [class*="IconWrapper"],
   #myFavorite [class*="IconWrapper"],
@@ -105,15 +107,16 @@ function skinCss() {
   #myFavoriteMusic [class*="HeartBeat"] {
     display: none !important;
   }
-  /* 栏目标题：Apple Music 风格 Title Case + 加粗 */
+  /* 栏目标题：Apple Music 风格 Title Case + 加粗（四个栏目一致，选中态也用同一字重） */
+  #recommend [class*="Title"],
   #community [class*="Title"],
   #myFavoriteMusic [class*="Title"],
   #myFavorite [class*="Title"] {
     font-weight: 600 !important;
   }
 
-  /* ── 普通页面：整页背景 = Apple Music 式动画 mesh（amlbg，WebGL2）──
-     Apple 的 web 版做法（也是 amlbg 的复刻）：把封面复制成几层、叠 twist 扭曲 + 高斯 bloom + 拉饱和度，全在 GPU 上、60fps 跑（BACKDROP_FPS，见 backdrop.js）。这里直接把 amlbg 塞进一个 fixed canvas 当最底层（vendor/amlbg.js），JS 只负责「换封面 / 开关」，自己不再造背景效果；canvas 自带暗压（blackScrim），正文可读性不靠额外蒙版；页面的黑底与专辑页内联渐变都让开（见下一条规则），露出这层，JS 不再自己画背景。 ── */
+  /* ── 普通页面：整页背景 = 动画 mesh（amlbg，WebGL2，BACKDROP_FPS 见 backdrop.js）。
+     amlbg 塞进 fixed canvas 当最底层（vendor/amlbg.js）；canvas 自带暗压，页面黑底与专辑页内联渐变让开露出这层。 ── */
   html {
     background: #08080a !important;
   }
@@ -182,9 +185,8 @@ function skinCss() {
     background-image: none !important;
   }
 
-  /* ════════════════════════════════════════════════════════════
-     毛玻璃浮层（非全屏）：站点自己的组件已经用 --colorFunction* 当底，但我们的 token 是不透明的近黑（BG_SURFACE / BG_ELEVATED），一盖就把站点原生的半透 + blur 吃掉了。这里统一把「盖在内容上的层」改回半透 + 一层 blur：搜索建议 / 下拉菜单（cmd-popover）、右键菜单（StyledMenu）、新建议弹窗（cmd-modal-content）、播放列表侧栏（cmd-sidesheet-inner）。
-     注意：底栏和全屏底栏不在这里，见下面各自那一段。 站点自己的组件用 --colorFunction* 当底，不透明 token 会盖掉原生 blur，所以统一改回半透 + 一层 blur。 ══════════════════════════════════════════════════════════ */
+  /* ── 毛玻璃浮层（非全屏）：不透明 token 会盖掉站点原生半透 + blur，这里统一改回半透 + 一层 blur。
+     底栏和全屏底栏见下面各自那一段。 ── */
   /* 下拉 / 右键菜单 */
   ${glassRule(
     'html body [class*="PopoverWrapper"], html body .cmd-popover-wrapper, html body .cmd-dropdown-wrapper, html body .cmd-dropdown, html body .cmd-popover',
@@ -201,7 +203,8 @@ function skinCss() {
     background-color: ${GLASS_FILL} !important;
     border: ${GLASS_EDGE} !important;
   }
-  /* 播放列表侧栏（cmd-sidesheet）：站点自己就是「半透 + blur(160px)」的玻璃，但 #page_pc_playlist 上有一层行内 background: var(--colorFunction17) 把它盖死了。行内样式没有 !important，直接压成透明，露出下面那层玻璃；blur 160px 太贵，换成和全局一致的一层 20px，不再叠第二层 backdrop-filter。 */
+  /* 播放列表侧栏：站点原生是「半透 + blur(160px)」，但 #page_pc_playlist 行内 background 把它盖死了；
+     行内样式无 !important，压成透明露玻璃；blur 160px 太贵，换成全局 20px。 */
   html body #page_pc_playlist {
     background: transparent !important;
   }
@@ -248,8 +251,8 @@ function skinCss() {
   html body .cmd-badge-primary.cmd-badge-solid .cmd-badge-count {
     color: #000000 !important;
   }
-  /* ── 实心主按钮（播放全部 / 登录 / 搜索 …）：不再用红色渐变 ──
-     站点是 linear-gradient(242.83deg, colorSecondary1_2, colorSecondary1_1)，在封面色下就是一块大红块，压在玻璃上一眼脏。改成中性白玻璃：半透白底 + 白字 + 1px 高光边，hover 只提亮度。带 .cmd-button-surface-dark 的（主播放键）保持站点自己那套半透 + blur，不在这里盖。 */
+  /* ── 实心主按钮（播放全部 / 登录 / 搜索 …）：站点红色渐变压在玻璃上很脏，改成中性白玻璃，hover 只提亮。
+     带 .cmd-button-surface-dark 的主播放键保持站点自己的半透 + blur，不在这里盖。 */
   ${glassRule(
     'html body .cmd-button-surface-pri:not(.cmd-button-surface-dark), html body .cmd-button-surfacePri:not(.cmd-button-surface-dark)',
     'color: #ffffff !important;'
@@ -360,8 +363,8 @@ function skinCss() {
     font-size: 22px !important;
   }
 
-  /* ── 底栏按钮：评论 / 分享 / 收藏 / 点赞 整块隐藏 ──
-     收藏按钮**只在底栏**（DefaultBarWrapper / VinylPageBarWrapper）隐藏，专辑页 / 歌曲页的收藏按钮保留。播客（声音）底栏的「点赞」也只在底栏隐藏。注：音质 SQ / VIP 标识不再隐藏（用户要求保留），其它按钮照旧。 */
+  /* ── 底栏按钮：评论 / 分享 / 收藏 / 点赞 整块隐藏；收藏与播客点赞只在底栏隐藏，专辑 / 歌曲页保留。
+     SQ / VIP 标识保留。 */
   html body button:has(.cmd-icon-comment_number),
   html body button:has(.cmd-icon-share),
   html body :is([class*="DefaultBarWrapper"], [class*="VinylPageBarWrapper"]) button:has(.cmd-icon-collect),
@@ -410,13 +413,13 @@ function skinCss() {
     display: none !important;
   }
 
-  /* ── 进度条：已播部分 = 从封面采样的「歌曲色」实色（普通底栏 + 全屏底栏同一个值） ──
-     颜色由 backdrop.js 从封面采出来后写到 <html> 的 --hush-track-color 上（换歌即变）。站点自己在全屏滑块（.slider-vinyl）上内联写的是 --track-color: linear-gradient(90deg, rgba(歌曲色, 0.1), 歌曲色)，也就是前端透明；普通底栏（.slider-default）干脆不用歌曲色，走固定的 colorSecondary1_1/1_2（Hush 已覆写成封面色）。两边都不要前端透明，这里直接把 .track 的 background 盖成实色。还没采到色（首帧 / 封面加载失败）时回落到强调色。 */
+  /* ── 进度条：已播部分 = 封面采样色实色（普通 + 全屏共用）。
+     backdrop.js 写 --hush-track-color；两边站点原本是前端透明 / 固定品牌红，这里统一盖成实色，未采到色时回落强调色。 */
   html body [class*="StyledSliderContainer"] .track {
     background: ${TRACK_COLOR} !important;
     opacity: 1 !important; /* 站点给 .track 设了 0.7 透明度，一并去掉，颜色才是实色 */
   }
-  /* ── 音量浮层：站点是 volumnTooltipCss（38x132 的小竖条卡片，底色 --colorFunction15），给它同一套玻璃，::before 那层也要同色；里面的竖滑条 .VolumnSlider .track 是红色渐变，改成歌曲色。全屏底栏里恢复正常：站点自己的深色浮层，没有玻璃 / 模糊。 ── */
+  /* ── 音量浮层：普通页套同一套玻璃（::before 也要同色），全屏里恢复站点自己的深色浮层；.VolumnSlider .track 走歌曲色。 ── */
   ${glassRule(
     'html:not(:is(.hush-vinyl-active, .hush-vinyl-leaving)) body [class*="volumnTooltipCss"]',
     'border-radius: 8px !important;'
@@ -456,8 +459,7 @@ function skinCss() {
     background: #ffffff !important;
   }
 
-  /* ── 爱心：全站统一跟「当前歌曲封面色」走（和进度条同一个变量）──
-     列表「喜欢」列、底栏点赞、歌单里的小心心…用的都是 cmd-icon-like（[aria-label="like"]），已喜欢的是 [title="取消喜欢"]、未喜欢的是 [title="喜欢"]，这里一并染色。同时给「正在播放」指示（class 里带 playing 的图标 / svg）同色，和进度条一致；列表与底栏共用同一个变量。 */
+  /* ── 爱心：喜欢 / 正在播放图标统一跟歌曲色（和进度条同一个变量）。 ── */
   html body [title="喜欢"],
   html body [title^="取消喜欢"],
   html body [aria-label="like"],
@@ -491,8 +493,7 @@ function skinCss() {
     display: none !important;
   }
 
-  /* ── 列表行首那颗播放键（序号列里悬停出现的小三角）──
-     站点原生是 cmd-button + .play-btn，上面那条「主播放键」规则会给它画半透白圆底；这里把底色 / 圆角 / 阴影 / backdrop-filter 去掉，只留三角形（底栏那颗播放键不在 div.tr 里）。 */
+  /* ── 列表行首播放键（序号列悬停小三角）：去掉主播放键规则画上的底 / 圆角 / 阴影 / blur，只留三角形。 ── */
   html body div.tr [class*="styledIndexCellCls"] button.play-btn {
     background: transparent !important;
     border-radius: 0 !important;
@@ -502,7 +503,7 @@ function skinCss() {
   }
 
   /* ── 序号列：数字 ↔ 三角 / 暂停 / 正在播放 之间不要硬切 ──
-     站点用 visibility 直接翻（.tr:hover .play-btn 等），纯黑底上一个白色三角凭空出现，看着就是「闪一下」。这里给同一批元素补 opacity 过渡：显示时淡入、隐藏时淡出（visibility 也走同一条过渡，等淡出结束才生效），只动合成器属性，不改站点的 hover 判定。 */
+     站点用 visibility 直接翻，这里补 opacity / visibility 过渡（只动合成器属性，不改站点 hover 判定）。 */
   html body div.tr [class*="styledIndexCellCls"] :is(.text, .play-btn, .pause, .playing, .play-icon) {
     transition: opacity 0.14s ease, visibility 0.14s !important;
   }
@@ -562,15 +563,18 @@ function skinCss() {
     pointer-events: auto !important;
     position: relative !important;
     inset: auto !important;
-    transform: translateY(-6vh) !important;
-    transition: transform ${DRAWER_MOTION} !important;
+    /* 封面永远居中：底栏已经没了 */
+    transform: translateY(0) !important;
     width: min(56vh, 56vw) !important;
     height: min(56vh, 56vw) !important;
     display: block !important;
+    /* 播放 / 暂停用 scale 属性表达（和站点的 transform 不打架）：播放满幅，暂停 / 停止缩 1/3 */
+    scale: 0.67;
+    transition: scale ${DRAWER_MOTION}, translate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
   }
-  /* 底栏隐藏时封面平滑移到视口正中（原 -6vh 是给底栏让位） */
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) body [class*="VinylCoverContainer"] {
-    transform: translateY(0) !important;
+  html.hush-playing body [class*="VinylCoverContainer"],
+  html.hush-playing body [class*="VoiceCoverContainer"] {
+    scale: 1;
   }
   html body [class*="VinylCoverContainer"] [class*="cover-container"] {
     width: 100% !important;
@@ -584,9 +588,10 @@ function skinCss() {
     display: none !important;
   }
 
-  /* ── 播客（声音）全屏封面：与音乐封面同款 ──
-     播客页左槽是 VoiceCoverContainer（不是 VinylCoverContainer），内部封面是 .cover（不是 CenterImg），所以单独写一套。尺寸 / 居中 / 随底栏移动（-6vh）与音乐全屏保持一致，圆角也同为 8px。 */
+  /* ── 播客（声音）全屏封面：与音乐封面同款；结构是 VoiceCoverContainer / .cover（不是 CenterImg），所以单写。 ── */
   html body [class*="VoiceCoverContainer"] {
+    scale: 0.67;
+    transition: scale ${DRAWER_MOTION}, translate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
     position: fixed !important;
     left: 0 !important;
     top: 0 !important;
@@ -611,11 +616,6 @@ function skinCss() {
     pointer-events: auto !important;
     background-size: cover !important;
     background-position: center !important;
-    transform: translateY(-6vh) !important;
-    transition: transform ${DRAWER_MOTION} !important;
-  }
-  /* 底栏隐藏时封面平滑移到视口正中 */
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) body [class*="VoiceCoverContainer"] .cover {
     transform: translateY(0) !important;
   }
   html body [class*="VoiceCoverContainer"] .cover img {
@@ -648,12 +648,8 @@ function skinCss() {
     display: none !important;
   }
 
-  /* ── 全屏背景：直接用同一套 amlbg mesh ──
-     背景容器（StyledBackground / CoverBackgroundContainer）已经在上面统一设成透明，这里只把压在 mesh 上的普通页内容藏起来。
-     用我们自己的类而不是 body.vinyl-mode，站点在 hover 时会临时摘掉那个类，别依赖它维持全屏态。 */
-  /* ── 进全屏：普通页内容收起来 ──
-     站点自己用 (vinyl-mode .should-hide-under-vinyl-mode) 这条规则设 content-visibility:hidden，那会让整棵子树不再参与布局：滚动容器高度塔缩 → 歌单滚动位置归零（退出后回顶部）。所以把 content-visibility 抬回 visible，改用 visibility 藏（不绘制，但保留布局）；同时按我们自己的 .hush-vinyl-active 来一份（站点会临时摘掉 vinyl-mode）。
-     站点给序号列和封面图显式写了 visibility，只补这两个已知偏口，不用星号扫全部后代。 */
+  /* ── 进全屏：普通页内容收起来（用 .hush-vinyl-active，站点 hover 时会摘掉 body.vinyl-mode）。
+     站点给 should-hide-under-vinyl-mode 设 content-visibility:hidden 会让滚动位置归零，这里抬回 visible 改用 visibility 藏。 */
   body.vinyl-mode [class*="should-hide-under-vinyl-mode"],
   html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] {
     content-visibility: visible !important;
@@ -665,12 +661,10 @@ function skinCss() {
   html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] div.tr [class*="styledIndexCellCls"] > *,
   html.hush-vinyl-active [class*="should-hide-under-vinyl-mode"] [class*="CenterImg"] {
     visibility: hidden !important;
-    /* 序号列自己有 0.14s 的 visibility 过渡（悬停淡入用），进全屏这一刻必须立刻生效；
-       这条规则的特异性要压过下面 :496 的基线规则，否则过渡会把它推迟 0.14s。 */
+    /* 序号列自己有 0.14s visibility 过渡，进全屏这一刻必须立刻生效（压过基线规则） */
     transition: none !important;
   }
-  /* 退出全屏：普通页内容立刻重新可见并淡入（此时全屏封面还在自己的淡出动画里），把「整页重绘」那一帧藏在封面后面；只给最外层容器挂 opacity 动画。
-     别给每个带这个类的容器都挂（嵌套合成层反而更卡），内部节点跟着父级淡入即可。 */
+  /* 退出全屏：内容立刻可见并淡入，把整页重绘那一帧藏在封面后面；只给最外层容器挂 opacity 动画。 */
   html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"],
   html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"] [class*="CenterImg"],
   /* 序号列只放开播放键 / 动图，.text 让站点自己的 visibility:var() 决定
@@ -690,30 +684,25 @@ function skinCss() {
   html.hush-vinyl-active [class*="CoverBackgroundContainer"] .mask {
     display: none !important;
   }
-  /* ── 全屏底栏：平时只留进度条并落到底部，鼠标靠近底部时控制键滑出 ──
-     html 上的 .hush-vinyl-active 由 JS（scheduleVinylActive，封面可见=全屏）维护，比站点随时会摘掉的 body.vinyl-mode 稳（鼠标移到左上角退出按钮时站点会摘掉 vinyl-mode）。.hush-vinyl-bar-show 由 mousemove 在鼠标进入视口底部 ~120px 时加，只在全屏底栏生效，别让普通底栏跟着滑出。 */
+  /* ── 全屏底栏：只留一条进度线，其余全部不要 ──
+     不能 display:none：player.js 的 pickPlayerButton() 靠 isLaidOut 挑按钮，藏布局会弄死键盘 ↓ / ← / → 和左右边条点按切歌，
+     只能透明 + 不接鼠标。html.hush-vinyl-active 由 player.js 维护。 ── */
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] .side,
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] button,
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] > div,
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="right-side"] {
-    transition: opacity ${DRAWER_MOTION}, transform ${DRAWER_MOTION} !important;
-  }
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] .side,
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] [class*="middle"] button,
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] [class*="middle"] > div:not(:has([class*="Slider"])),
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="VinylPageBarWrapper"] [class*="right-side"] {
     opacity: 0 !important;
     transform: translateY(12px) !important;
     pointer-events: none !important;
   }
-  /* ── 全屏底栏：**完全不要玻璃**（用户明确要求） ──
-     站点原生给了 background: var(--colorWhite12) + backdrop-filter: blur(120px)，这里不管显/隐一律摸成透明 + 无模糊，只剩进度条和控制图标本身。播放键自己带的 .cmd-button-surface-dark 也有一层 blur，一并摸平，别留第二层毛玻璃。 */
+  /* ── 全屏底栏：完全不要玻璃；整条 bar 透明且不接鼠标（里面已无可见可点元素），只剩进度条。 ── */
   html:is(.hush-vinyl-active, .hush-vinyl-leaving) [class*="VinylPageBarWrapper"] {
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    pointer-events: none !important;
     /* 站点空闲时会自己把整条底栏 display:none / 收成 opacity:0，强制留着 */
     opacity: 1 !important;
     visibility: visible !important;
@@ -722,13 +711,80 @@ function skinCss() {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  /* 进度条：控制键隐藏时下移底栏高度，落到底部；鼠标靠近再滑回原位 */
-  html.hush-vinyl-active [class*="StyledSliderContainer"] {
-    transition: transform ${DRAWER_MOTION} !important;
-    will-change: transform;
+  /* ── 全屏进度线：贴死视口底部（不留边距），静止时 3px、六成不透明度，鼠标放上去由站点自己的 slider 加粗到 6px 并露出小圆点（不重写它的 hover 逻辑） ── */
+  html.hush-vinyl-active [class*="StyledSliderContainer"].slider-vinyl {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    /* 站点自己把进度条放在 footer 里（默认 top 已定），不把 top 抬回 auto 的话 bottom 不生效，会贴到视口顶部 */
+    top: auto !important;
+    bottom: 0 !important;
+    width: auto !important;
+    margin: 0 !important;
+    transform: none !important;
+    transition: opacity 0.18s ease !important;
+    opacity: 0.6;
+    pointer-events: auto !important;
   }
-  html.hush-vinyl-active:not(.hush-vinyl-bar-show) [class*="StyledSliderContainer"] {
-    transform: translateY(var(--hush-vinyl-bar-h, 80px)) !important;
+  html.hush-vinyl-active:not(.hush-vinyl-leaving) [class*="StyledSliderContainer"].slider-vinyl:hover {
+    opacity: 1;
+  }
+  /* ── 全屏交互：没有可见控件。顶部整条横带（8vmin）= 退出，左右边条（18vmin，需在顶部横带之下、进度条之上）= 切歌。
+     进哪一块，封面就朝反方向让封面宽度的 8%；对应点击层可点。 ── */
+  #hush-vinyl-nav {
+    position: fixed;
+    inset: 0;
+    z-index: 1002;
+    pointer-events: none;
+  }
+  html:not(.hush-vinyl-active) #hush-vinyl-nav {
+    display: none;
+  }
+  /* 左侧 / 右侧点击层：从屏幕边缘到封面边缘；上让顶部退出横带（8vmin）、下让进度条（5vmin，最小 28px） */
+  #hush-vinyl-nav .hush-vinyl-hit {
+    position: absolute;
+    top: max(44px, 8vmin);
+    bottom: max(28px, 5vmin);
+    width: calc(50% - 28vmin);
+    pointer-events: none;
+    cursor: pointer;
+  }
+  #hush-vinyl-nav .hush-vinyl-hit-prev {
+    left: 0;
+  }
+  #hush-vinyl-nav .hush-vinyl-hit-next {
+    right: 0;
+  }
+  /* 顶部一整条横带 = 退出（全宽） */
+  #hush-vinyl-nav .hush-vinyl-hit-exit {
+    top: 0;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: max(44px, 8vmin);
+  }
+  html.hush-vinyl-side-left #hush-vinyl-nav .hush-vinyl-hit-prev,
+  html.hush-vinyl-side-right #hush-vinyl-nav .hush-vinyl-hit-next,
+  html.hush-vinyl-side-exit #hush-vinyl-nav .hush-vinyl-hit-exit {
+    pointer-events: auto;
+  }
+  /* 封面朝鼠标所在侧的反方向让一下：左条 → 右移，右条 → 左移，顶部 → 下移。距离 = 封面宽度的 8%。 */
+  html.hush-vinyl-side-left body [class*="VinylCoverContainer"],
+  html.hush-vinyl-side-left body [class*="VoiceCoverContainer"] {
+    translate: calc(min(56vh, 56vw) * 0.08) 0;
+  }
+  html.hush-vinyl-side-right body [class*="VinylCoverContainer"],
+  html.hush-vinyl-side-right body [class*="VoiceCoverContainer"] {
+    translate: calc(min(56vh, 56vw) * -0.08) 0;
+  }
+  html.hush-vinyl-side-exit body [class*="VinylCoverContainer"],
+  html.hush-vinyl-side-exit body [class*="VoiceCoverContainer"] {
+    translate: 0 calc(min(56vh, 56vw) * 0.08);
+  }
+  html.hush-vinyl-leaving #hush-vinyl-nav {
+    opacity: 0;
+    transition: opacity 180ms ease-out;
   }
   /* 退出全屏：全屏那一层先淡出，等它透明了再撤 .hush-vinyl-active。
      我们的 !important 几何（.cover-area 铺满视口、封面固定 min(56vh,56vw)）把站点自己的退场动画压住了，时长与 player.js 的 VINYL_LEAVE_SWAP / VINYL_LEAVE_TOTAL 对齐，别提前撤类。 */
@@ -753,21 +809,20 @@ function skinCss() {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
-  /* 站点退场期间别让左上角那个退出按钮闪回来，也别让站点的黑纱 / 背景色回来（hush-vinyl-active 200ms 撤、hush-vinyl-leaving 380ms 清，见 player.js 的 VINYL_LEAVE_*），两条规则都要留着。 */
+  /* 站点退场期间别让站点自己的左上角退出按钮闪回来，也别让站点的黑纱 / 背景色回来（hush-vinyl-active 200ms 撤、hush-vinyl-leaving 380ms 清，见 player.js 的 VINYL_LEAVE_*），两条规则都要留着。 */
   html.hush-vinyl-leaving [class*="VinylPageContainer"] .page-header {
     display: none !important;
   }
   html.hush-vinyl-leaving [class*="CoverBackgroundContainer"] .mask {
     display: none !important;
   }
-  /* 鼠标靠到左上角退出按钮时站点会退出 vinyl-mode，别让普通底栏冒出来 */
+  /* 鼠标靠到站点自己的左上角退出按钮时站点会退出 vinyl-mode，别让普通底栏冒出来 */
   html.hush-vinyl-active footer [class*="DefaultBarWrapper"] {
     display: none !important;
   }
 
-  /* ── 侧边栏：悬浮抽屉（布局里不占位，内容始终满宽）──
-     站点把侧栏放在一个 204px 的 flex 占位容器里（#contentContainer 绝对定位 + normalResizeHandler 占位）。这里把占位收成 0，侧栏改 fixed 当覆盖层：平时滑出屏幕，鼠标靠近左边缘（或已在侧栏上）才滑回。
-     html 上的 .hush-sidebar-show 由 JS 的 mousemove（rAF 节流）维护。全屏时一律收起（全屏页 z-index 1000，本来就盖住它，这里只是保险），侧栏再宽也不占内容宽度。 */
+  /* ── 侧边栏：悬浮抽屉（不占内容宽度）；平时滑出屏幕，鼠标靠近左边缘或已在侧栏上才滑回。
+     .hush-sidebar-show 由 player.js 的 mousemove（rAF 节流）维护；全屏时一律收起。 ── */
   html body div:has(> #contentContainer) {
     width: 0 !important;
     min-width: 0 !important;
@@ -775,6 +830,13 @@ function skinCss() {
   }
   html body [class*="normalResizeHandler"] {
     display: none !important;
+  }
+  /* 站点给内容区写死 flex: 1 0 852px; width: 852px（≥852 才不溢出，窄窗口会被裁掉右侧）：
+     侧栏已经改成悬浮抽屉、不占宽度，内容区可以也应该跟着窗口收窄。 */
+  html body [class*="RightContainer"] {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
   }
   html body #contentContainer {
     position: fixed !important;
@@ -794,8 +856,8 @@ function skinCss() {
     box-shadow: ${GLASS_SHADOW_LEFT} !important;
   }
 
-  /* ── 普通底栏：毛玻璃 + 自动收起，鼠标靠近视口底部才滑出（与全屏底栏同一个热区逻辑）──
-     用 translate 而不是 display，免得站点重新排版；收起时让开点击。拖动进度条（鼠标按下）期间不要收起。html 上的 .hush-bar-show 由 JS 维护。玻璃只给普通页；全屏底栏不要玻璃，见上面那一段。 */
+  /* ── 普通底栏：毛玻璃 + 自动收起，鼠标靠近视口底部才滑出；用 translate 而不是 display，避免重新排版。
+     .hush-bar-show 由 player.js 维护；拖动进度条（鼠标按下）期间不收起；全屏底栏不要玻璃。 ── */
   ${glassRule(
     'html:not(.hush-vinyl-active) body footer [class*="DefaultBarWrapper"]',
     'box-shadow: inset 0 1px 0 ' + GLASS_EDGE_COLOR + ' !important; transition: transform ' +
@@ -807,8 +869,7 @@ function skinCss() {
     pointer-events: none !important;
   }
 
-  /* ── 顶栏（返回箭头 + 搜索框）：脱离布局、悬浮在内容上，平时收起，鼠标靠近视口顶部才滑出（与侧边栏 / 底栏同一个热区逻辑）──
-     改成 fixed 后站点原本给它的 72px 高度让给内容（flex 列里 flex:1 的滚动区自动撑高），所以收起时不只视觉上没了，布局也真的往上移。 */
+  /* ── 顶栏（返回箭头 + 搜索框）：脱离布局悬浮，平时收起，鼠标靠近视口顶部才滑出；原本 72px 高度让给内容。 ── */
   html body div:has(> [class*="HeaderRow"]) {
     position: fixed !important;
     left: 0 !important;
@@ -816,7 +877,7 @@ function skinCss() {
     top: 0 !important;
     width: 100% !important;
     z-index: 998 !important;
-    /* 用 top 而不是 transform 做滑入：搜索框的 backdrop-filter 是这一层的后代，祖先一旦在跑 transform 动画，Chrome 会把模糊延后到动画结束才画出来，看起来就是「先透明、滑到位后才突然变毛玻璃」。换成 top 走布局动画（就这一条 72px 的条，每帧重绘代价可忽略），模糊就是逐帧实时的，和底栏 / 侧栏一致，别给祖先加 transform。 */
+    /* 用 top 而不是 transform：祖先跑 transform 会让后代搜索框的 backdrop-filter 延后到动画结束才画出来；top 走布局重绘（只这一条 72px 条）。 */
     transition: top ${DRAWER_MOTION} !important;
   }
   html:not(.hush-header-show) body div:has(> [class*="HeaderRow"]),
@@ -825,14 +886,12 @@ function skinCss() {
     pointer-events: none !important;
   }
 
-  /* ── 歌单 / 专辑页下拉时顶部浮出的「粘性操作条」（标题 + 播放 / ... 按钮）：隐藏 ──
-     页头本身照旧，不滚的时候就在原位；这条只是滚下去后复制的一份。 */
+  /* ── 歌单 / 专辑页下拉时顶部浮出的粘性操作条：隐藏；页头本身照旧。 ── */
   html body [class*="StickyOper"] {
     display: none !important;
   }
 
-  /* ── 全屏顶栏（左上角「退出全屏纯享」按钮）：直接隐藏，不再随鼠标滑出 ──
-     .page-header 是 VinylPageContainer 里包住顶部 Header 的绝对定位层（top:0, h:72px），里面只有那个退出按钮（.close），整条隐藏即可。用 .hush-vinyl-active 限定，非全屏不受影响。退出全屏：底部控制条里的全屏按钮 / Esc 都能用，方向键照旧。 */
+  /* ── 全屏顶栏（站点自己的左上角退出按钮 .page-header）：直接隐藏；Esc 仍可退出（见 player.js）。 ── */
   html.hush-vinyl-active .page-header {
     display: none !important;
   }
@@ -926,8 +985,7 @@ const LIGHT_TOKENS = {
 };
 
 // 深色（站点 "dark" 场景 token）——打开开关时写入。
-// 只列「不被 SURFACE_OVERRIDES / ACCENT_OVERRIDES 覆盖」的那些：
-// 背景 / 强调色 / 少数表面由下面两张覆盖表决定，这里再写一遍没有意义。
+// 只列不被下面 SURFACE_OVERRIDES / ACCENT_OVERRIDES 覆盖的那些。
 const DARK_TOKENS = {
   colorBlack1: 'rgba(255,255,255,1)',
   colorBlack10: 'rgba(255,255,255,0.1)',
@@ -999,9 +1057,8 @@ const SURFACE_OVERRIDES = {
   colorFunction15: BG_TOOLTIP, // tooltip，保留一点层次
 };
 
-// 只替换「品牌主色」家族（图标 / 进度 / 红心 / 实心按钮渐变 / 侧栏选中 / tab 下划线 / 小徽标）；语义色保持站点原样。
-// 品牌色走 var(--hush-track-rgb)，和进度条 / 爱心同一个色；白黑封面色不足时 backdrop.js 会往主题 accent 混。
-// 值里带逗号，所以一律用 `` 模板串拼，不要写成 'rgba(' + TRACK_RGB + ...'。
+// 只替换品牌主色家族（图标 / 进度 / 红心 / 按钮渐变 / 侧栏选中 / tab 下划线 / 徽标）；语义色保持站点原样。
+// 色值走 var(--hush-track-rgb)，白黑封面色不足时 backdrop.js 会往主题 accent 混；值带逗号，一律用模板串拼。
 const ACCENT_OVERRIDES = {
   colorPrimary1: `rgba(${TRACK_RGB},1)`,
   colorPrimary2: `rgba(${TRACK_RGB},0.9)`,
@@ -1044,9 +1101,8 @@ function tokenDecls(tokens, important) {
     .join('');
 }
 
-// 站点自己会往 <html> 写行内 token（官方 dark），这里用 !important 盖掉。
-// 站点在全屏播放页会把整套 color token 重定义在 [class*="VinylPageContainer"] 上，
-// 只在 :root 写会被它盖掉 —— 所以同一条规则里并上这个容器。
+// 站点会往 <html> 写行内 token，全屏页还会把整套 token 重定义在 [class*="VinylPageContainer"] 上，
+// 所以用 !important 盖掉并并上这个容器。
 const THEME_SELECTOR = ':root, body, #root, [class*="VinylPageContainer"]';
 
 function setThemeStyle(tokens) {

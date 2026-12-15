@@ -1,7 +1,6 @@
-// Hush — 播放器层
-// 全屏（纯享）状态判定、chrome 热区自动显隐、Esc 退出全屏、方向键控制。
+// Hush — 播放器层：全屏（纯享）状态判定、chrome 热区自动显隐、Esc / 方向键、封面点击与全屏退出箭头。
 
-// 封面可见 = 全屏；与普通页共用 amlbg mesh，只维护 <html> 类 + 底栏度量 + 背景配色档位。
+// 封面可见 = 全屏；与普通页共用 amlbg mesh，只维护 <html> 类 + 背景配色档位。
 let vinylActive = false;
 let vinylObserver = null;
 let vinylTargets = [];
@@ -14,12 +13,9 @@ function applyVinylActive(active) {
   if (active === vinylActive) return;
   vinylActive = active;
   document.documentElement.classList.toggle('hush-vinyl-active', active);
-  if (active) {
-    updateVinylBarMetrics();
-  } else {
-    hideChrome();
-  }
-  // 按缓存指针重算热区：切全屏不抖鼠标也要把控制条 / 进度条放对位置
+  if (active) ensureVinylNavEl();
+  else hideChrome();
+  // 按缓存指针重算热区类：切全屏不抖鼠标也要把显隐放对
   if (lastPointer) syncChrome(lastPointer);
   applyBackdropTuning();
 }
@@ -55,11 +51,8 @@ function scheduleVinylActive(active) {
     clearVinylLeaveTimers();
     html.classList.remove(VINYL_LEAVING_CLASS);
     applyVinylActive(true);
-    // 淡出途中回全屏：applyVinylActive 早退，配色 / 底栏度量在这补一次。
-    if (wasLeaving) {
-      applyBackdropTuning(true);
-      updateVinylBarMetrics();
-    }
+    // 淡出途中回全屏：applyVinylActive 早退，配色在这补一次。
+    if (wasLeaving) applyBackdropTuning(true);
     return;
   }
   if (!vinylActive || vinylOffTimer) return;
@@ -155,7 +148,6 @@ function ensureVinylObserver() {
   if (vinylObserver) vinylObserver.disconnect();
   vinylObserver = null;
   vinylTargets = els;
-  if (vinylActive) updateVinylBarMetrics(); // 只在重建这一支里量，别每 400ms 强制布局
   if (!els.length) {
     // 容器整棵移除（路由切走）要退全屏，否则卡在 hush-vinyl-active：正文 hidden、底栏 none。
     if (vinylActive) scheduleVinylActive(false);
@@ -197,15 +189,12 @@ function stopVinylObserver() {
   applyBackdropTuning();
 }
 
-// ─────────────────────────────────────────────────────────────
-// 鼠标热区：全屏底栏 / 普通底栏 / 侧边栏的「自动隐藏 + 靠近才出来」
-// 只切 <html> 上的 class，具体隐藏 / 过渡规则在 SKIN_CSS。
-//   .hush-vinyl-bar-show  全屏底栏控制键（视口底部 ~120px）
+// 鼠标热区：全屏底部 / 普通底栏 / 侧边栏 / 顶栏的自动显隐；只切 <html> class，规则在 skinCss()。
+//   .hush-vinyl-bar-show  全屏底部热区（视口底部 ~120px；当前仅同步类名）
 //   .hush-bar-show        普通底栏（视口底部 ~96px）
 //   .hush-sidebar-show    侧边栏抽屉（左边缘 12px 热区；已展开时在侧栏范围内保持）
-// ─────────────────────────────────────────────────────────────
 const VINYL_BAR_CLASS = 'hush-vinyl-bar-show';
-const VINYL_BAR_ZONE = 120; // px：视口底部多高算「靠近」（全屏底栏）
+const VINYL_BAR_ZONE = 120; // px：视口底部多高算「靠近」（全屏底部热区）
 const BAR_CLASS = 'hush-bar-show';
 const BAR_ZONE = 96; // px：视口底部多高算「靠近」（普通底栏）
 const SIDEBAR_CLASS = 'hush-sidebar-show';
@@ -213,7 +202,23 @@ const SIDEBAR_EDGE = 12; // px：左边缘唤出热区宽度
 const SIDEBAR_HOLD = 210; // px：展开后鼠标在这个宽度内不收起（侧栏 202 + 阴影）
 const HEADER_CLASS = 'hush-header-show';
 // 一份清单驱动清除与切换，免得两处各写一遍漏项。
-const CHROME_CLASSES = [VINYL_BAR_CLASS, BAR_CLASS, SIDEBAR_CLASS, HEADER_CLASS];
+// 全屏热区类：顶部正中退出、左右边条切歌（三块 18vmin 区互斥）。
+const VINYL_SIDE_LEFT = 'hush-vinyl-side-left';
+const VINYL_SIDE_RIGHT = 'hush-vinyl-side-right';
+const VINYL_SIDE_EXIT = 'hush-vinyl-side-exit';
+// 热区按 vmin 算：顶部横带 8vmin、底部进度条让位 5vmin、左右边条 18vmin。
+const ZONE_VMIN = 18;
+const TOP_BAND_VMIN = 8;
+const BOTTOM_GAP_VMIN = 5;
+const CHROME_CLASSES = [
+  VINYL_BAR_CLASS,
+  BAR_CLASS,
+  SIDEBAR_CLASS,
+  HEADER_CLASS,
+  VINYL_SIDE_LEFT,
+  VINYL_SIDE_RIGHT,
+  VINYL_SIDE_EXIT,
+];
 const HEADER_EDGE = 12; // px：顶部唤出热区高度
 const HEADER_HOLD = 80; // px：展开后鼠标在这个高度内不收起（顶栏 72）
 // 顶栏热区只覆盖居中的「返回键 + 搜索框」，不是整条顶边；展开后左右各放宽 160px。
@@ -267,14 +272,6 @@ function headerSpan() {
   }
   headerSpanCache = { left, right, w, measured, at: Date.now() };
   return headerSpanCache;
-}
-
-// 量一下底栏实际高度，写进 CSS 变量，供进度条下移用
-function updateVinylBarMetrics() {
-  const bar = document.querySelector('[class*="VinylPageBarWrapper"]');
-  if (!bar) return;
-  const h = Math.round(bar.getBoundingClientRect().height);
-  if (h > 0) document.documentElement.style.setProperty('--hush-vinyl-bar-h', h + 'px');
 }
 
 // 收起的抽屉 / 底栏不该留在 Tab 焦点链里。inert 不影响程序化 click、
@@ -331,7 +328,7 @@ function onPointerLeave() {
 }
 
 // mousemove（rAF 节流）与进出全屏共用一套热区计算；指针位置必须缓存，
-// 切全屏不抖鼠标也能把控制条 / 进度条放对位置。
+// 切全屏不抖鼠标也能把热区显隐放对。
 let lastPointer = null;
 
 function syncChrome(e) {
@@ -359,13 +356,23 @@ function syncChrome(e) {
   // 侧边栏展开时顶栏让位（左上角同时够到两者时只出侧边栏，不然返回键/搜索框会压在栏目名上）
   const showHeader = show[SIDEBAR_CLASS] ? !!typing : (nearHeader || typing);
   show[HEADER_CLASS] = !vinyl && showHeader;
+  // 全屏：顶部一整条横带 = 退出；左右边条只在「横带之下、进度条之上」响应（顶部 / 底部让位）。
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const vmin = Math.min(W, H) / 100;
+  const topBand = Math.max(44, vmin * TOP_BAND_VMIN);
+  const bottomGap = Math.max(28, vmin * BOTTOM_GAP_VMIN);
+  const zone = vmin * ZONE_VMIN;
+  show[VINYL_SIDE_EXIT] = vinyl && e.clientY <= topBand;
+  const sideY = e.clientY > topBand && e.clientY < H - bottomGap;
+  show[VINYL_SIDE_LEFT] = vinyl && !show[VINYL_SIDE_EXIT] && sideY && e.clientX <= zone;
+  show[VINYL_SIDE_RIGHT] = vinyl && !show[VINYL_SIDE_EXIT] && sideY && e.clientX >= W - zone;
   CHROME_CLASSES.forEach((cls) => html.classList.toggle(cls, show[cls]));
   syncChromeInert();
 }
 
 function startHotZones() {
   if (hotZoneHandler) return;
-  updateVinylBarMetrics();
   syncChromeInert();
   hotZoneHandler = (e) => {
     lastPointer = { clientX: e.clientX, clientY: e.clientY, buttons: e.buttons };
@@ -377,14 +384,12 @@ function startHotZones() {
   };
   document.addEventListener('mousemove', hotZoneHandler, { passive: true });
   document.documentElement.addEventListener('mouseleave', onPointerLeave);
-  window.addEventListener('resize', updateVinylBarMetrics, { passive: true });
 }
 
 function stopHotZones() {
   if (hotZoneHandler) {
     document.removeEventListener('mousemove', hotZoneHandler);
     document.documentElement.removeEventListener('mouseleave', onPointerLeave);
-    window.removeEventListener('resize', updateVinylBarMetrics);
     hotZoneHandler = null;
   }
   lastPointer = null;
@@ -396,15 +401,12 @@ function stopHotZones() {
   inertMask = -1;
 }
 
-// ─────────────────────────────────────────────────────────────
-// Esc 退出全屏：站点不处理 Esc，也没有其它纯鼠标入口。
-// 点隐藏的站点按钮（display:none 仍在 DOM，click 有效）；找不到就点底栏小封面（站点切换入口）。
-// ─────────────────────────────────────────────────────────────
+// Esc 退出全屏：站点不处理 Esc，点隐藏的退出按钮（display:none 仍在 DOM，click 有效）；找不到就点底栏小封面。
 const EXIT_BUTTON_SELECTOR = '.page-header .close button, [title="退出全屏纯享"]';
 const MINI_COVER_SELECTOR = '[class*="vinylImgCls"]';
 
 function exitVinylFullscreen() {
-  if (!document.documentElement.classList.contains('hush-vinyl-active')) return false;
+  if (!vinylIsActive()) return false;
   // 退场淡出期间不要再点一次：小封面是反转入口，会把刚退的全屏切回来
   if (vinylOffTimer) return false;
   const btn = document.querySelector(EXIT_BUTTON_SELECTOR);
@@ -420,18 +422,15 @@ function exitVinylFullscreen() {
   return false;
 }
 
-// ─────────────────────────────────────────────────────────────
-// 键盘：↓ 播放 / 暂停，← 上一首，→ 下一首（全屏时 Esc 退出全屏）。
-// 播放 / 暂停：button.play-pause-btn / #btn_pc_minibar_play（两套底栏共用同一个 id）。
-// 全屏时普通底栏被 CSS 隐藏，按 rect 选真正在页面上的那套；输入框 / 可编辑区不劫持方向键。
-// ─────────────────────────────────────────────────────────────
+// 键盘：↓ 播放 / 暂停，← 上一首，→ 下一首，全屏 Esc 退出。
+// 播放键两套底栏共用同一个 id；全屏时普通底栏被 CSS 隐藏，按 rect 选真正在页面上的那套；输入框 / 可编辑区不劫持方向键。
 const PLAYER_KEYS = {
+  ArrowUp: 'toggleVinyl',
   ArrowDown: 'playPause',
   ArrowLeft: 'prev',
   ArrowRight: 'next',
   Escape: 'exitVinyl',
 };
-const PLAY_PAUSE_SELECTOR = 'button.play-pause-btn, [id="btn_pc_minibar_play"]';
 // 上一首 / 下一首：站点把图标渲染成裸 SVG，旧的 cmd-icon-pre/next 类已不存在；
 // title 前缀是当前唯一稳定的标识。两套底栏都限定在 BAR_SCOPE 内。
 const BAR_SCOPE = ':is([class*="DefaultBarWrapper"], [class*="VinylPageBarWrapper"])';
@@ -458,18 +457,29 @@ function pickPlayerButton(selector) {
     if (buttons.indexOf(btn) === -1 && isLaidOut(btn)) buttons.push(btn);
   });
   if (!buttons.length) return null;
-  const vinyl = document.documentElement.classList.contains('hush-vinyl-active');
+  const vinyl = vinylIsActive();
   const preferred = vinyl
     ? buttons.find((btn) => btn.closest('[class*="VinylPageBarWrapper"]'))
     : buttons.find((btn) => btn.closest('[class*="DefaultBarWrapper"]'));
   return preferred || buttons[buttons.length - 1];
 }
 
+// 全屏开关：进全屏点底栏小封面（站点自己的入口），已经在全屏就退出（Esc 同一条路）。
+function toggleVinylFullscreen() {
+  if (!vinylIsActive()) {
+    const cover = document.querySelector(MINI_COVER_SELECTOR);
+    if (!cover) return false;
+    cover.click();
+    return true;
+  }
+  return exitVinylFullscreen();
+}
+
 function triggerPlayerAction(action) {
   if (action === 'exitVinyl') return exitVinylFullscreen();
-  let selector = NEXT_SELECTOR;
-  if (action === 'playPause') selector = PLAY_PAUSE_SELECTOR;
-  else if (action === 'prev') selector = PREV_SELECTOR;
+  if (action === 'toggleVinyl') return toggleVinylFullscreen();
+  const selector =
+    action === 'playPause' ? PLAY_PAUSE_SELECTOR : action === 'prev' ? PREV_SELECTOR : NEXT_SELECTOR;
   const btn = pickPlayerButton(selector);
   if (!btn) return false;
   btn.click();
@@ -518,4 +528,75 @@ function stopKeyboard() {
   if (!playerKeydownHandler) return;
   window.removeEventListener('keydown', playerKeydownHandler, true);
   playerKeydownHandler = null;
+}
+
+// 全屏交互：点封面 = 播放 / 暂停；顶部退出箭头与左右点击层走和键盘同一条 triggerPlayerAction。
+// 站点不给封面绑 click；只点站点自己的控制键，外观在 skinCss()。
+const VINYL_NAV_ID = 'hush-vinyl-nav';
+// 覆盖层 / 侧板 / 菜单开着时，点封面不算播放控制（先把菜单关掉再说）
+const VINYL_CLICK_BLOCKERS = MODAL_SELECTOR + ', [class*="StyledMenu"]';
+
+let vinylNavEl = null;
+let vinylCoverClick = null;
+
+function vinylIsActive() {
+  return document.documentElement.classList.contains('hush-vinyl-active');
+}
+
+function buildVinylNav() {
+  const wrap = document.createElement('div');
+  wrap.id = VINYL_NAV_ID;
+  // 三块整侧点击层：左/右从屏幕边缘到封面边缘（底留 22px 给进度条），顶部正中小方块退出
+  const hit = (kind, action) => {
+    const h = document.createElement('div');
+    h.className = 'hush-vinyl-hit hush-vinyl-hit-' + kind;
+    h.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerPlayerAction(action);
+    });
+    return h;
+  };
+  wrap.appendChild(hit('prev', 'prev'));
+  wrap.appendChild(hit('next', 'next'));
+  wrap.appendChild(hit('exit', 'exitVinyl'));
+  return wrap;
+}
+
+function onVinylCoverClick(e) {
+  if (!vinylIsActive()) return;
+  const el = e.target && e.target.nodeType === 1 ? e.target : null;
+  if (!el || !el.closest(COVER_SELECTOR)) return;
+  if (el.closest('button, a, input, [role="button"]')) return;
+  if (el.closest(VINYL_CLICK_BLOCKERS)) return;
+  if (!triggerPlayerAction('playPause')) return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+// document_start 时 body 可能还没解析出来：监听器先挂（document 一直在），节点等 body 有了再建，
+// 由 applyVinylActive / boot.js 的同步补上——不能因为 body 为 null 就整个 return 掉。
+function ensureVinylNavEl() {
+  if (vinylNavEl || !document.body) return;
+  vinylNavEl = buildVinylNav();
+  document.body.appendChild(vinylNavEl);
+}
+
+function startVinylNav() {
+  if (!vinylCoverClick) {
+    vinylCoverClick = onVinylCoverClick;
+    document.addEventListener('click', vinylCoverClick, false);
+  }
+  ensureVinylNavEl();
+}
+
+function stopVinylNav() {
+  if (vinylCoverClick) {
+    document.removeEventListener('click', vinylCoverClick, false);
+    vinylCoverClick = null;
+  }
+  if (vinylNavEl) {
+    vinylNavEl.remove();
+    vinylNavEl = null;
+  }
 }

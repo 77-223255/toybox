@@ -12,15 +12,10 @@
     }
 
     /* 两个无文字磁贴 + 1px 细线；开关 = .paint 淡入淡出。
-       不变量：
-         · 两个磁贴的 logo 必须光学等大（见 #hnBtn .glyph 的 45px，不是同一个盒子）
-         · 按下缩放统一乘 --press，各状态只声明静止缩放 --s
-         · 三个时长 + 两条曲线全走下面的 token，别手写数字
-         · 细线必须是独立覆盖层（inset box-shadow 会被 .paint 盖住）
+       不变量：logo 光学等大（#hnBtn .glyph 45px）· 按下缩放统一乘 --press · 时长 / 曲线走 token · 细线用独立覆盖层。
        主题色由 popup.js 从 HUSH_THEME 写入，下面的值是兜底。 */
     :root {
       --hush-bg: #24273a;
-      --hush-fg: #cad3f5;
       --hush-hairline: rgba(202, 211, 245, 0.1);
       --hush-red: #fa2d48;
       --hush-orange: #ff6600;
@@ -118,6 +113,8 @@
       width: 34px;
       height: 34px;
       display: block;
+      /* 小数 dpr 下 SVG 视口会裁掉底边最后半行像素 → 允许溢出画出来 */
+      overflow: visible;
       transform: scale(var(--s));
       /* 三个属性一起写在基类：子选择器不要再重写 transition，
          否则 ID 特异性会压过 body:not(.ready) 的首帧保护。 */
@@ -129,9 +126,14 @@
       transform: scale(calc(var(--s) * var(--press)));
     }
 
-    /* ── 网易云 ── */
+    /* ── 网易云 ──
+       viewBox 四周留 0.5 余量（-0.5 -0.5 25 25），圆形描边不贴边，小数 dpr 下也不会被裁掉底边。 */
     #neteaseBtn {
       background: #ffffff;
+    }
+    #neteaseBtn .glyph {
+      width: 35px;
+      height: 35px;
     }
     #neteaseBtn .paint {
       background-image: url('assets/tile-color.jpg');
@@ -163,7 +165,7 @@
     }
 
     /* ── Hacker News ──
-       Y 的墨迹只占 viewBox 的 18/24，盒子取 45px 才与网易云 34px 光学等大。
+       Y 的墨迹只占 viewBox 的 18/24，盒子取 40px（比网易云 34px 略大一点，光学接近）。
        注意：静止尺寸不随状态变（--s 恒为 1）。 */
     #hnBtn {
       background: #0b0b0d;
@@ -176,8 +178,8 @@
       opacity: 0;
     }
     #hnBtn .glyph {
-      width: 45px;
-      height: 45px;
+      width: 40px;
+      height: 40px;
       fill: #ffffff;
     }
     #hnBtn.on .glyph {
@@ -196,8 +198,8 @@
 
   <button class="tile" id="neteaseBtn" aria-label="网易云音乐" title="深色主题 + 侧栏与标签英文化 + 播放时随封面流动的背景 + 精简全屏 + 方向键控制">
     <span class="paint" aria-hidden="true"></span>
-    <svg class="glyph glyph-red" viewBox="0 0 24 24" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
-    <svg class="glyph glyph-white" viewBox="0 0 24 24" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
+    <svg class="glyph glyph-red" viewBox="-0.5 -0.5 25 25" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
+    <svg class="glyph glyph-white" viewBox="-0.5 -0.5 25 25" aria-hidden="true"><use href="#hush-netease-mark"/></svg>
   </button>
   <button class="tile" id="hnBtn" aria-label="Hacker News" title="深色 + 大字号">
     <span class="paint" aria-hidden="true"></span>
