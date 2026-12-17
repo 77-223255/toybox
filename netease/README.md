@@ -4,7 +4,7 @@
 
 搜索、读专辑/歌手/歌单/歌词，创建歌单、加歌、删歌、清空、改名。不播放、不下载音频。
 
-- 纯 Node ESM，**没有 `package.json`、没有 `node_modules`、没有构建步骤** —— 拷过去就能跑
+- 纯 Node ESM，**零依赖、没有 `node_modules`、没有构建步骤** —— 拷过去就能跑（`package.json` 只声明 Node >= 26.15.1）
 - 所有输出是 JSON，agent 直接解析
 - 认证只依赖一个 cookie 文件，不需要浏览器自动化
 

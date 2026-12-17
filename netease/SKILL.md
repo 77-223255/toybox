@@ -16,7 +16,7 @@ node scripts/ncm-cli.mjs <command> [args] [--flags]
 ## 0. 自检
 
 ```bash
-node --version                 # 需要 >= 18（内置 fetch/crypto）
+node --version                 # 需要 >= 26.15.1（内置 fetch/crypto）
 node scripts/ncm-cli.mjs auth   # {"authed":true,"uid":...,"nickname":...}
 ```
 

@@ -1,4 +1,4 @@
-// Minimal NetEase Cloud Music WEAPI client. No dependencies, Node >= 18.
+// Minimal NetEase Cloud Music WEAPI client. No dependencies, Node >= 26.15.1.
 //
 // Auth sources, first one that works:
 //   1. MUSIC_U / NCM_COOKIE env var   ("MUSIC_U=...; __csrf=...")

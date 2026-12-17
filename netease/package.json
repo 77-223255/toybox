@@ -1,0 +1,19 @@
+{
+  "name": "toybox-netease",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=26.15.1",
+      "onFail": "error"
+    },
+    "packageManager": {
+      "name": "npm",
+      "onFail": "error"
+    }
+  }
+}

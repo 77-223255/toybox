@@ -1,6 +1,6 @@
 // Shared plumbing for every playlist source.
 // Nothing here knows which site it is talking to: add HTTP, shape tracks, get out of the way.
-// Node >= 18. No dependencies.
+// Node >= 26.15.1. No dependencies.
 
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';

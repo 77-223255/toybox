@@ -10,6 +10,13 @@ import fs from 'node:fs';
 import { api, apiGet, apiPost, authed, norm, chunk, SESSION_FILE, RATE_HINT } from './ncm.mjs';
 import { search as searchLadder, resolve, brief } from './match.mjs';
 
+const MIN_NODE = [26, 15, 1];
+const node = process.versions.node.split('.').map(Number);
+if (node[0] < MIN_NODE[0] || (node[0] === MIN_NODE[0] && (node[1] < MIN_NODE[1] || (node[1] === MIN_NODE[1] && node[2] < MIN_NODE[2])))) {
+  console.error(`ncm-cli: Node ${MIN_NODE.join('.')}+ is required (running ${process.versions.node})`);
+  process.exit(1);
+}
+
 const TYPES = { song: 1, album: 10, artist: 100, playlist: 1000 };
 const SEARCH_KEYS = { 1: 'songs', 10: 'albums', 100: 'artists', 1000: 'playlists' };
 

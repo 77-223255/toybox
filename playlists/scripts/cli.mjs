@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // playlists — public playlist catalogs, for agents.
-// Node >= 18. No dependencies. Every command prints ONE json object on stdout;
+// Node >= 26.15.1. No dependencies. Every command prints ONE json object on stdout;
 // failures print {ok:false,error} on stderr and exit 1.
 //
 //   node cli.mjs sources
@@ -24,6 +24,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SourceError } from './core.mjs';
+
+const MIN_NODE = [26, 15, 1];
+const node = process.versions.node.split('.').map(Number);
+if (node[0] < MIN_NODE[0] || (node[0] === MIN_NODE[0] && (node[1] < MIN_NODE[1] || (node[1] === MIN_NODE[1] && node[2] < MIN_NODE[2])))) {
+  console.error(`playlists: Node ${MIN_NODE.join('.')}+ is required (running ${process.versions.node})`);
+  process.exit(1);
+}
 
 // Node's fetch ignores http(s)_proxy unless NODE_USE_ENV_PROXY was set at startup,
 // and some catalogues are DNS-poisoned where this runs. Re-exec once so a plain
