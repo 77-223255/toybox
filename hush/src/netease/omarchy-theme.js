@@ -2,14 +2,14 @@
 //
 // ⚠ 生成物，别手改：./theme-sync.sh 会覆盖本文件（pack.sh 打包前自动跑）。
 // 来源：~/.local/state/omarchy/current/theme/colors.toml + theme.name
-// 主题：tokyo-night
+// 主题：gruvbox
 //
 // 颜色都是 #rrggbb；三个 *Alpha 是 Hush 的玻璃配方，不从主题读取。
 const HUSH_THEME = {
-  name: 'tokyo-night',
-  background: '#1a1b26',
-  foreground: '#a9b1d6',
-  accent: '#7aa2f7', // 低彩度封面时强调色的兜底
+  name: 'gruvbox',
+  background: '#282828',
+  foreground: '#d4be98',
+  accent: '#7daea3', // 低彩度封面时强调色的兜底
 
   // ── 玻璃配方（改这里 = 改全站所有玻璃面）──
   glassFillAlpha: 0.5, // 主题底色不透明度

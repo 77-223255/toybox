@@ -242,6 +242,11 @@ function isTabish(el) {
 }
 
 function renameGeneric() {
+  // 站点复用隐藏过的节点并换了 class / role 时也要还原，不能只等它再次命中 GENERIC_SELECTOR
+  document.querySelectorAll('[data-hush-display]').forEach((el) => {
+    el.style.display = el.getAttribute('data-hush-display') || '';
+    el.removeAttribute('data-hush-display');
+  });
   document.querySelectorAll(GENERIC_SELECTOR).forEach((el) => {
     const text = el.textContent.trim();
     if ((HIDE_TABS_RE.test(text) || HIDE_TAG_RE.test(text)) && isTabish(el)) {
@@ -253,6 +258,11 @@ function renameGeneric() {
         el.style.display = 'none';
       }
       return;
+    }
+    // 站点 SPA 复用同一个 tab 节点改成别的文案：把之前隐藏的 display 还原
+    if (el.hasAttribute('data-hush-display')) {
+      el.style.display = el.getAttribute('data-hush-display') || '';
+      el.removeAttribute('data-hush-display');
     }
     const next = RENAME_TEXT[text];
     if (!next || el.textContent === next) return;

@@ -19,8 +19,6 @@ function syncUi() {
   // 观察目标随换页 / 重渲染变化，每次重跑都同步一遍
   ensureVinylObserver();
   syncCover();
-  // 全屏箭头：document_start 时 body 还没出来，等它有了再建
-  if (typeof ensureVinylNavEl === 'function') ensureVinylNavEl();
   // 顶栏热区的几何缓存：只有 HeaderRow 换了元素才作废（别每 400ms 强制布局）
   if (typeof syncHeaderSpanTarget === 'function') syncHeaderSpanTarget();
   // 底栏 / 侧栏节点可能整块重挂：补一遍 inert（焦点链）
@@ -126,13 +124,18 @@ function enable() {
   startUiSync();
   startHotZones();
   startKeyboard();
-  startVinylNav();
+  startVinylGestures();
   startBackdrop();
   kickBackdrop();
   lsSet(MIRROR_KEY, '1');
 }
 
 function disable() {
+  // 先取消等待根元素的 enableWait：否则早退分支会让它之后把皮肤又打开
+  if (enableWait) {
+    enableWait.disconnect();
+    enableWait = null;
+  }
   // 从没启用过：什么都别动，否则会把站点自己的深色 / 红色主题覆盖成浅色 token。
   if (!skinOn && !skinMounted() && !document.getElementById(THEME_STYLE_ID)) {
     lsSet(MIRROR_KEY, '0');
@@ -146,7 +149,7 @@ function disable() {
   stopVinylObserver();
   stopHotZones();
   stopKeyboard();
-  stopVinylNav();
+  stopVinylGestures();
   stopBackdrop();
   lsSet(MIRROR_KEY, '0');
 }

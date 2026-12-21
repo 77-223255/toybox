@@ -1,4 +1,4 @@
-// Hush — 播放器层：全屏（纯享）状态判定、chrome 热区自动显隐、Esc / 方向键、封面点击与全屏退出箭头。
+// Hush — 播放器层：全屏（纯享）状态判定、chrome 热区自动显隐、Esc / 方向键、封面手势（点击 / 拖拽切歌与退出）。
 
 // 封面可见 = 全屏；与普通页共用 amlbg mesh，只维护 <html> 类 + 背景配色档位。
 let vinylActive = false;
@@ -13,8 +13,22 @@ function applyVinylActive(active) {
   if (active === vinylActive) return;
   vinylActive = active;
   document.documentElement.classList.toggle('hush-vinyl-active', active);
-  if (active) ensureVinylNavEl();
-  else hideChrome();
+  if (active) {
+    // 上一次向下拖拽退场的位移变量还没清时又进了全屏：立刻归零，别让新封面歪着出来
+    if (typeof resetVinylDragVisuals === 'function') resetVinylDragVisuals();
+  } else {
+    hideChrome();
+    if (typeof cancelVinylPointer === 'function' && vinylPointer) cancelVinylPointer();
+    if (vinylDealTimer) {
+      clearTimeout(vinylDealTimer);
+      vinylDealTimer = 0;
+    }
+    if (vinylDealRaf) {
+      cancelAnimationFrame(vinylDealRaf);
+      vinylDealRaf = 0;
+    }
+    document.documentElement.classList.remove('hush-vinyl-deal-next', 'hush-vinyl-deal-prev');
+  }
   // 按缓存指针重算热区类：切全屏不抖鼠标也要把显隐放对
   if (lastPointer) syncChrome(lastPointer);
   applyBackdropTuning();
@@ -50,6 +64,7 @@ function scheduleVinylActive(active) {
     }
     clearVinylLeaveTimers();
     html.classList.remove(VINYL_LEAVING_CLASS);
+    if (wasLeaving && typeof resetVinylDragVisuals === 'function') resetVinylDragVisuals();
     applyVinylActive(true);
     // 淡出途中回全屏：applyVinylActive 早退，配色在这补一次。
     if (wasLeaving) applyBackdropTuning(true);
@@ -166,12 +181,19 @@ function ensureVinylObserver() {
       if (r > 0) any = true;
       if (r >= 0.5) mostly = true;
     });
-    // 进：露头就算（不能等站点 1s 后挂 vinyl-mode）；退：滑出一半就收，别等完全看不见（否则背景要空一阵才变暗）。
-    if (!vinylActive || vinylOffTimer || document.documentElement.classList.contains(VINYL_LEAVING_CLASS)) {
+    // 退场淡出期间忽略可见性变化（封面还在淡出但还 visible，别把 leaving 反切回全屏）
+    if (vinylOffTimer || document.documentElement.classList.contains(VINYL_LEAVING_CLASS)) return;
+    // 不进全屏态时：露头就进（不能等站点 1s 后挂 vinyl-mode）
+    if (!vinylActive) {
       if (any) scheduleVinylActive(true);
       return;
     }
-    if (!mostly) scheduleVinylActive(false);
+    // 退：滑出一半就收，别等完全看不见（否则背景要空一阵才变暗）。
+    // 正在拖拽封面时绝不能因为卡片被拖低、可见比例下降而触发退场（会打断拖拽并卡死状态）。
+    if (!mostly) {
+      if (vinylPointer) return;
+      scheduleVinylActive(false);
+    }
   }, { threshold: [0, 0.5, 1] });
   els.forEach((el) => vinylObserver.observe(el));
 }
@@ -202,22 +224,12 @@ const SIDEBAR_EDGE = 12; // px：左边缘唤出热区宽度
 const SIDEBAR_HOLD = 210; // px：展开后鼠标在这个宽度内不收起（侧栏 202 + 阴影）
 const HEADER_CLASS = 'hush-header-show';
 // 一份清单驱动清除与切换，免得两处各写一遍漏项。
-// 全屏热区类：顶部正中退出、左右边条切歌（三块 18vmin 区互斥）。
-const VINYL_SIDE_LEFT = 'hush-vinyl-side-left';
-const VINYL_SIDE_RIGHT = 'hush-vinyl-side-right';
-const VINYL_SIDE_EXIT = 'hush-vinyl-side-exit';
-// 热区按 vmin 算：顶部横带 8vmin、底部进度条让位 5vmin、左右边条 18vmin。
-const ZONE_VMIN = 18;
-const TOP_BAND_VMIN = 8;
-const BOTTOM_GAP_VMIN = 5;
+// 全屏不再用屏幕边缘热区：交互全部在封面上（点击 / 左右拖切歌 / 向下拖退出）。
 const CHROME_CLASSES = [
   VINYL_BAR_CLASS,
   BAR_CLASS,
   SIDEBAR_CLASS,
   HEADER_CLASS,
-  VINYL_SIDE_LEFT,
-  VINYL_SIDE_RIGHT,
-  VINYL_SIDE_EXIT,
 ];
 const HEADER_EDGE = 12; // px：顶部唤出热区高度
 const HEADER_HOLD = 80; // px：展开后鼠标在这个高度内不收起（顶栏 72）
@@ -240,7 +252,7 @@ function syncHeaderSpanTarget() {
   }
 }
 
-// 全屏页没有 HeaderRow；侧栏展开 / 返回键挂载会让顶栏位移但元素不变。
+// 全屏页仍有 HeaderRow（默认被 should-hide-under-vinyl-mode 藏起）；侧栏展开 / 返回键挂载会让顶栏位移但元素不变。
 // 量到缓存 2s，量不到缓存 500ms。
 const HEADER_SPAN_TTL_MEASURED = 2000;
 const HEADER_SPAN_TTL_MISS = 500;
@@ -319,17 +331,20 @@ function hideChrome() {
 // 鼠标离开窗口：清掉缓存坐标，别下次切状态时又按旧坐标把 chrome 叫回来
 function onPointerLeave() {
   lastPointer = null;
+  const ae = document.activeElement;
+  const typing = !!(ae && ae.closest && ae.closest('[class*="HeaderRow"]'));
   hideChrome();
-  // 关掉插件后 CSS 已经不管显隐了：把 inert 全部摘掉
-  CHROME_INERT.forEach(([, sel]) => {
-    document.querySelectorAll(sel).forEach((el) => { el.inert = false; });
-  });
-  inertMask = -1;
+  // 搜索框聚焦 / 正在输入时鼠标移出窗口：只保留顶栏，其余 chrome 照常收起
+  if (typing) {
+    document.documentElement.classList.add(HEADER_CLASS);
+    syncChromeInert();
+  }
 }
 
 // mousemove（rAF 节流）与进出全屏共用一套热区计算；指针位置必须缓存，
 // 切全屏不抖鼠标也能把热区显隐放对。
 let lastPointer = null;
+let lastSidebarOpen = false;
 
 function syncChrome(e) {
   if (!e) return;
@@ -344,6 +359,10 @@ function syncChrome(e) {
   };
   // 侧边栏展开后，鼠标在侧栏范围内就不收
   const sidebarOpen = html.classList.contains(SIDEBAR_CLASS);
+  if (sidebarOpen !== lastSidebarOpen) {
+    lastSidebarOpen = sidebarOpen;
+    headerSpanCache = null;
+  }
   show[SIDEBAR_CLASS] = !vinyl && e.clientX <= (sidebarOpen ? SIDEBAR_HOLD : SIDEBAR_EDGE);
   // 顶栏热区 = 「返回键 + 搜索框」那段（居中），不是整条顶边；展开后左右 / 高度放宽，打字时别收走
   const headerOpen = html.classList.contains(HEADER_CLASS);
@@ -355,18 +374,8 @@ function syncChrome(e) {
     document.activeElement.closest('[class*="HeaderRow"]'));
   // 侧边栏展开时顶栏让位（左上角同时够到两者时只出侧边栏，不然返回键/搜索框会压在栏目名上）
   const showHeader = show[SIDEBAR_CLASS] ? !!typing : (nearHeader || typing);
-  show[HEADER_CLASS] = !vinyl && showHeader;
-  // 全屏：顶部一整条横带 = 退出；左右边条只在「横带之下、进度条之上」响应（顶部 / 底部让位）。
-  const W = window.innerWidth;
-  const H = window.innerHeight;
-  const vmin = Math.min(W, H) / 100;
-  const topBand = Math.max(44, vmin * TOP_BAND_VMIN);
-  const bottomGap = Math.max(28, vmin * BOTTOM_GAP_VMIN);
-  const zone = vmin * ZONE_VMIN;
-  show[VINYL_SIDE_EXIT] = vinyl && e.clientY <= topBand;
-  const sideY = e.clientY > topBand && e.clientY < H - bottomGap;
-  show[VINYL_SIDE_LEFT] = vinyl && !show[VINYL_SIDE_EXIT] && sideY && e.clientX <= zone;
-  show[VINYL_SIDE_RIGHT] = vinyl && !show[VINYL_SIDE_EXIT] && sideY && e.clientX >= W - zone;
+  // 全屏也允许顶栏搜索框从顶部滑出（不再有全屏热区，顶部边缘是空的）
+  show[HEADER_CLASS] = showHeader;
   CHROME_CLASSES.forEach((cls) => html.classList.toggle(cls, show[cls]));
   syncChromeInert();
 }
@@ -430,6 +439,7 @@ const PLAYER_KEYS = {
   ArrowLeft: 'prev',
   ArrowRight: 'next',
   Escape: 'exitVinyl',
+  ' ': 'playPause',
 };
 // 上一首 / 下一首：站点把图标渲染成裸 SVG，旧的 cmd-icon-pre/next 类已不存在；
 // title 前缀是当前唯一稳定的标识。两套底栏都限定在 BAR_SCOPE 内。
@@ -501,19 +511,26 @@ function handlePlayerKeydown(e) {
   const forExit = action === 'exitVinyl';
   // 拖完进度条 / 音量条后焦点还在 range 上：Esc 仍要能退出全屏
   if (isTypingTarget(e.target, forExit) || isTypingTarget(document.activeElement, forExit)) return;
-  // 弹窗 / 侧板开着：键盘归站点
-  if (visibleModal()) return;
+  // Space 激活聚焦中的按钮 / 链接时让给站点（保持原生键盘激活）
+  if (e.key === ' ' && e.target && e.target.closest && e.target.closest('button, a, [role="button"]')) return;
+  // 弹窗 / 侧板 / 菜单开着：键盘归站点
+  if (visibleModal() || vinylMenuOpen()) return;
   if (!triggerPlayerAction(action)) return;
+  if (vinylIsActive() && (action === 'prev' || action === 'next')) dealVinylCard(action);
   e.preventDefault();
   e.stopPropagation();
 }
 
 function visibleModal() {
-  // 弹窗容器可能只是带布局的隐藏占位（opacity:0 / display:none），不能只看尺寸
+  // 弹窗容器可能只是带布局的隐藏占位（opacity:0 / display:none / 屏幕外），不能只看尺寸
   return Array.prototype.some.call(document.querySelectorAll(MODAL_SELECTOR), (el) => {
     if (!isLaidOut(el)) return false;
     const cs = getComputedStyle(el);
-    return cs.opacity !== '0' && cs.display !== 'none';
+    if (cs.opacity === '0' || cs.display === 'none' || cs.pointerEvents === 'none') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) return false;
+    return true;
   });
 }
 
@@ -530,73 +547,482 @@ function stopKeyboard() {
   playerKeydownHandler = null;
 }
 
-// 全屏交互：点封面 = 播放 / 暂停；顶部退出箭头与左右点击层走和键盘同一条 triggerPlayerAction。
-// 站点不给封面绑 click；只点站点自己的控制键，外观在 skinCss()。
-const VINYL_NAV_ID = 'hush-vinyl-nav';
-// 覆盖层 / 侧板 / 菜单开着时，点封面不算播放控制（先把菜单关掉再说）
+// 全屏手势：没有可见按钮，也没有屏幕边缘热区。
+// 轻点封面 = 播放 / 暂停；左右拖 = 上一首 / 下一首；向下拖 = 退出全屏。
+// 只有拖拽期间封面才倾斜 / 位移 / 加强光晕，静止时保持端正；外观在 skinCss()。
+// 覆盖层 / 侧板 / 菜单开着时，手势不算播放控制（先把菜单关掉再说）
 const VINYL_CLICK_BLOCKERS = MODAL_SELECTOR + ', [class*="StyledMenu"]';
+const VINYL_DEADZONE = 8;
+const VINYL_FLICK_VX = 0.55; // px/ms
+const VINYL_FLICK_VY = 0.60; // px/ms
+const VINYL_MIN_FLICK_DIST = 28;
+const VINYL_EXIT_VAR_HOLD = 420; // 退场期间保留拖拽后的位置，等 leaving 淡出完再清变量
 
-let vinylNavEl = null;
+let vinylPointer = null;
+let vinylExitCleanupTimer = 0;
+let vinylDealTimer = 0;
+let vinylDealRaf = 0;
+let vinylDragEl = null;
+let vinylPointerListenersBound = false;
+let vinylPointerDownHandler = null;
+let vinylPointerMoveHandler = null;
+let vinylPointerUpHandler = null;
+let vinylPointerCancelHandler = null;
 let vinylCoverClick = null;
+let vinylDragStartSuppress = null;
+let vinylBlurHandler = null;
 
 function vinylIsActive() {
   return document.documentElement.classList.contains('hush-vinyl-active');
 }
 
-function buildVinylNav() {
-  const wrap = document.createElement('div');
-  wrap.id = VINYL_NAV_ID;
-  // 三块整侧点击层：左/右从屏幕边缘到封面边缘（底留 22px 给进度条），顶部正中小方块退出
-  const hit = (kind, action) => {
-    const h = document.createElement('div');
-    h.className = 'hush-vinyl-hit hush-vinyl-hit-' + kind;
-    h.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      triggerPlayerAction(action);
-    });
-    return h;
-  };
-  wrap.appendChild(hit('prev', 'prev'));
-  wrap.appendChild(hit('next', 'next'));
-  wrap.appendChild(hit('exit', 'exitVinyl'));
-  return wrap;
+function vinylMenuOpen() {
+  return Array.prototype.some.call(document.querySelectorAll('[class*="StyledMenu"]'), (el) => {
+    if (!isLaidOut(el)) return false;
+    const cs = getComputedStyle(el);
+    if (cs.opacity === '0' || cs.display === 'none' || cs.pointerEvents === 'none') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) return false;
+    return true;
+  });
 }
 
+function vinylBlocked(target) {
+  if (visibleModal() || vinylMenuOpen()) return true;
+  const el = target && target.nodeType === 1 ? target : null;
+  return !!(el && el.closest && el.closest(VINYL_CLICK_BLOCKERS));
+}
+
+function vinylDragCover(target) {
+  const el = target && target.nodeType === 1 ? target : null;
+  if (!el) return null;
+  if (el.closest('button, a, input, [role="button"]')) return null;
+  const voice = el.closest('[class*="VoiceCoverContainer"] .cover');
+  if (voice) return voice;
+  return el.closest('[class*="VinylCoverContainer"]');
+}
+
+function vinylDragThresholdX() {
+  return Math.max(48, Math.min(140, window.innerWidth * 0.14));
+}
+
+function vinylDragThresholdY() {
+  // 垂直阈值必须随视口缩小：小窗口里固定 110px 的下限会让向下退出几乎不可能触发。
+  return Math.max(16, Math.min(170, window.innerHeight * 0.13));
+}
+
+function setVinylDragVars(el, dx, dy, rot) {
+  const t = el && el.style ? el.style : document.documentElement.style;
+  vinylDragEl = el || null;
+  t.setProperty('--hush-vinyl-dx', dx.toFixed(2) + 'px');
+  t.setProperty('--hush-vinyl-dy', dy.toFixed(2) + 'px');
+  t.setProperty('--hush-vinyl-rot', rot.toFixed(2) + 'deg');
+}
+
+function clearVinylDragVarsFor(el) {
+  const targets = [];
+  if (el && el.style) targets.push(el.style);
+  const rootStyle = document.documentElement.style;
+  if (targets.indexOf(rootStyle) === -1) targets.push(rootStyle);
+  targets.forEach((st) => {
+    st.removeProperty('--hush-vinyl-dx');
+    st.removeProperty('--hush-vinyl-dy');
+    st.removeProperty('--hush-vinyl-rot');
+  });
+  document.documentElement.classList.remove('hush-vinyl-dragging', 'hush-vinyl-armed');
+  if (!el || vinylDragEl === el) vinylDragEl = null;
+}
+
+function clearVinylDragVars() {
+  clearVinylDragVarsFor(vinylDragEl);
+}
+
+function resetVinylDragVisuals() {
+  if (vinylExitCleanupTimer) {
+    clearTimeout(vinylExitCleanupTimer);
+    vinylExitCleanupTimer = 0;
+  }
+  clearVinylDragVars();
+}
+
+function holdVinylDragForExit(el) {
+  document.documentElement.classList.remove('hush-vinyl-dragging', 'hush-vinyl-armed');
+  if (vinylExitCleanupTimer) clearTimeout(vinylExitCleanupTimer);
+  vinylExitCleanupTimer = window.setTimeout(() => {
+    vinylExitCleanupTimer = 0;
+    clearVinylDragVarsFor(el);
+  }, VINYL_EXIT_VAR_HOLD);
+}
+
+function dealVinylCard(action) {
+  const html = document.documentElement;
+  const cls = action === 'next' ? 'hush-vinyl-deal-next' : action === 'prev' ? 'hush-vinyl-deal-prev' : '';
+  if (!cls) return;
+  if (vinylDealTimer) {
+    clearTimeout(vinylDealTimer);
+    vinylDealTimer = 0;
+  }
+  if (vinylDealRaf) cancelAnimationFrame(vinylDealRaf);
+  html.classList.remove('hush-vinyl-deal-next', 'hush-vinyl-deal-prev');
+  vinylDealRaf = requestAnimationFrame(() => {
+    vinylDealRaf = 0;
+    if (!vinylIsActive() || html.classList.contains(VINYL_LEAVING_CLASS) || vinylOffTimer) return;
+    html.classList.add(cls);
+    vinylDealTimer = window.setTimeout(() => {
+      vinylDealTimer = 0;
+      html.classList.remove('hush-vinyl-deal-next', 'hush-vinyl-deal-prev');
+    }, 380);
+  });
+}
+
+function bindVinylPointerListeners() {
+  if (vinylPointerListenersBound) return;
+  vinylPointerListenersBound = true;
+  window.addEventListener('pointermove', vinylPointerMoveHandler, { passive: false });
+  window.addEventListener('pointerup', vinylPointerUpHandler, false);
+  window.addEventListener('pointercancel', vinylPointerCancelHandler, false);
+}
+
+function unbindVinylPointerListeners() {
+  if (!vinylPointerListenersBound) return;
+  vinylPointerListenersBound = false;
+  window.removeEventListener('pointermove', vinylPointerMoveHandler);
+  window.removeEventListener('pointerup', vinylPointerUpHandler, false);
+  window.removeEventListener('pointercancel', vinylPointerCancelHandler, false);
+}
+
+function releaseVinylPointer(st) {
+  if (vinylPointer === st) vinylPointer = null;
+  if (st && st.lostHandler && st.el) {
+    try {
+      st.el.removeEventListener('lostpointercapture', st.lostHandler);
+    } catch (err) {
+      /* ignore */
+    }
+    st.lostHandler = null;
+  }
+  if (st && st.raf) {
+    cancelAnimationFrame(st.raf);
+    st.raf = 0;
+  }
+  if (st && st.el && st.pointerId != null) {
+    try {
+      st.el.releasePointerCapture(st.pointerId);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  if (!vinylPointer) unbindVinylPointerListeners();
+}
+
+function cancelVinylPointer() {
+  const st = vinylPointer;
+  if (st) releaseVinylPointer(st);
+  resetVinylDragVisuals();
+}
+
+function onVinylLostPointerCapture(e) {
+  const st = vinylPointer;
+  if (!st || e.pointerId !== st.pointerId) return;
+  cancelVinylPointer();
+}
+
+function onVinylPointerDown(e) {
+  if (e.button !== 0 || e.isPrimary === false) return;
+  if (!vinylIsActive()) return;
+  const html = document.documentElement;
+  if (html.classList.contains(VINYL_LEAVING_CLASS) || vinylOffTimer) return;
+  if (vinylBlocked(e.target)) return;
+  const cover = vinylDragCover(e.target);
+  if (!cover) return;
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('[class*="HeaderRow"]')) {
+    try {
+      ae.blur();
+    } catch (err) {
+      /* ignore */
+    }
+    if (lastPointer) syncChrome(lastPointer);
+  }
+  if (vinylPointer) cancelVinylPointer();
+  resetVinylDragVisuals();
+  if (vinylDealTimer) {
+    clearTimeout(vinylDealTimer);
+    vinylDealTimer = 0;
+  }
+  if (vinylDealRaf) {
+    cancelAnimationFrame(vinylDealRaf);
+    vinylDealRaf = 0;
+  }
+  html.classList.remove('hush-vinyl-deal-next', 'hush-vinyl-deal-prev');
+  const pointerId = e.pointerId;
+  const lostHandler = (ev) => {
+    if (ev.pointerId !== pointerId) return;
+    if (vinylPointer && vinylPointer.pointerId === pointerId) cancelVinylPointer();
+  };
+  cover.addEventListener('lostpointercapture', lostHandler, { once: true });
+  try {
+    cover.setPointerCapture(e.pointerId);
+  } catch (err) {
+    /* ignore */
+  }
+  vinylPointer = {
+    lostHandler,
+    pointerId: e.pointerId,
+    el: cover,
+    startX: e.clientX,
+    startY: e.clientY,
+    lastX: e.clientX,
+    lastY: e.clientY,
+    lastT: e.timeStamp,
+    vx: 0,
+    vy: 0,
+    axis: null,
+    dragging: false,
+    armed: false,
+    action: '',
+    raf: 0,
+    pendingX: e.clientX,
+    pendingY: e.clientY,
+    pendingT: e.timeStamp,
+  };
+  bindVinylPointerListeners();
+  e.preventDefault();
+}
+
+function beginVinylDrag(st, dx, dy) {
+  if (st.dragging) return true;
+  if (dx * dx + dy * dy < VINYL_DEADZONE * VINYL_DEADZONE) return false;
+  st.dragging = true;
+  document.documentElement.classList.add('hush-vinyl-dragging');
+  return true;
+}
+
+function applyVinylDragState(st, dx, dy) {
+  const html = document.documentElement;
+  // 还没进入 armed 前轴不写死：先往右 9px 再往下 150px 仍然应该能进入退出手势
+  if (!st.armed) {
+    if (Math.abs(dx) > Math.abs(dy) * 1.15) st.axis = 'x';
+    else if (Math.abs(dy) > Math.abs(dx) * 1.15) st.axis = 'y';
+    else st.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+  }
+  let armed = false;
+  if (st.axis === 'x') {
+    const th = vinylDragThresholdX();
+    const adx = Math.abs(dx);
+    const eff = adx > th ? Math.sign(dx) * (th + (adx - th) * 0.35) : dx;
+    const rot = clampNum(eff * 0.045, -9, 9);
+    setVinylDragVars(st.el, eff, dy * 0.12, rot);
+    const cold = adx >= th || (Math.abs(st.vx) > VINYL_FLICK_VX && adx > VINYL_MIN_FLICK_DIST);
+    armed = st.armed ? adx >= th * 0.82 || cold : cold;
+    st.action = dx > 0 ? 'next' : 'prev';
+  } else {
+    const th = vinylDragThresholdY();
+    const up = dy < 0;
+    const eff = up ? dy * 0.25 : dy > th ? th + (dy - th) * 0.35 : dy;
+    const rot = up ? 0 : clampNum(dy * 0.015, 0, 4);
+    setVinylDragVars(st.el, dx * 0.1, eff, rot);
+    const cold = !up && (dy >= th || (st.vy > VINYL_FLICK_VY && dy > VINYL_MIN_FLICK_DIST));
+    armed = st.armed ? dy > 0 && dy >= th * 0.82 : cold;
+    st.action = 'exitVinyl';
+  }
+  st.armed = armed;
+  if (html.classList.contains('hush-vinyl-armed') !== armed) {
+    html.classList.toggle('hush-vinyl-armed', armed);
+  }
+}
+
+function processVinylPointerMove(st, x, y, ts) {
+  const dx = x - st.startX;
+  const dy = y - st.startY;
+  const dt = Math.max(1, ts - st.lastT);
+  st.vx = st.vx * 0.65 + ((x - st.lastX) / dt) * 0.35;
+  st.vy = st.vy * 0.65 + ((y - st.lastY) / dt) * 0.35;
+  st.lastX = x;
+  st.lastY = y;
+  st.lastT = ts;
+  if (!beginVinylDrag(st, dx, dy)) return;
+  applyVinylDragState(st, dx, dy);
+}
+
+function onVinylPointerMove(e) {
+  const st = vinylPointer;
+  if (!st || e.pointerId !== st.pointerId) return;
+  const html = document.documentElement;
+  if (!vinylIsActive() || html.classList.contains(VINYL_LEAVING_CLASS) || vinylOffTimer) {
+    cancelVinylPointer();
+    return;
+  }
+  st.pendingX = e.clientX;
+  st.pendingY = e.clientY;
+  st.pendingT = e.timeStamp;
+  e.preventDefault();
+  if (st.raf) return;
+  st.raf = requestAnimationFrame(() => {
+    st.raf = 0;
+    if (vinylPointer !== st) return;
+    processVinylPointerMove(st, st.pendingX, st.pendingY, st.pendingT);
+  });
+}
+
+function onVinylPointerUp(e) {
+  const st = vinylPointer;
+  if (!st || e.pointerId !== st.pointerId) return;
+  const html = document.documentElement;
+  if (!vinylIsActive() || html.classList.contains(VINYL_LEAVING_CLASS) || vinylOffTimer) {
+    releaseVinylPointer(st);
+    resetVinylDragVisuals();
+    return;
+  }
+  const hadPending = !!st.raf;
+  if (st.raf) {
+    cancelAnimationFrame(st.raf);
+    st.raf = 0;
+  }
+  const dx = e.clientX - st.startX;
+  const dy = e.clientY - st.startY;
+  const movedAtUp = e.clientX !== st.lastX || e.clientY !== st.lastY;
+  if (e.timeStamp - st.pendingT > 90) {
+    // 停住 >90ms 再松手不算轻甩：只更新最终位置，不让速度被重新算出来
+    st.vx = 0;
+    st.vy = 0;
+    st.lastX = e.clientX;
+    st.lastY = e.clientY;
+    st.lastT = e.timeStamp;
+    if (beginVinylDrag(st, dx, dy)) applyVinylDragState(st, dx, dy);
+  } else if (hadPending || movedAtUp) {
+    // 快速轻甩时 pointerup 可能早于排队中的 rAF：把最终采样也送进同一条速度 / 状态计算
+    processVinylPointerMove(st, e.clientX, e.clientY, e.timeStamp);
+  } else if (beginVinylDrag(st, dx, dy)) {
+    // 没有新位移（最后一帧 rAF 已处理）：保留已有速度，只刷新状态
+    applyVinylDragState(st, dx, dy);
+  }
+  const wasDragging = st.dragging;
+  const action = st.action;
+  let armed = st.armed;
+  if (wasDragging) {
+    const flickX = Math.abs(st.vx) > VINYL_FLICK_VX && Math.abs(dx) > VINYL_MIN_FLICK_DIST;
+    const flickY = st.vy > VINYL_FLICK_VY && dy > VINYL_MIN_FLICK_DIST;
+    if (st.axis === 'x' && Math.abs(dx) < vinylDragThresholdX() * 0.82 && !flickX) armed = false;
+    if (st.axis === 'y' && (dy <= 0 || dy < vinylDragThresholdY() * 0.82) && !flickY) armed = false;
+  }
+  const blocked = vinylBlocked(e.target);
+  releaseVinylPointer(st);
+  if (wasDragging) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  if (blocked) {
+    resetVinylDragVisuals();
+    return;
+  }
+  if (!wasDragging) {
+    if (dx * dx + dy * dy < VINYL_DEADZONE * VINYL_DEADZONE) {
+      if (triggerPlayerAction('playPause')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+    resetVinylDragVisuals();
+    return;
+  }
+  if (!armed) {
+    resetVinylDragVisuals();
+    return;
+  }
+  if (action === 'exitVinyl') {
+    if (triggerPlayerAction('exitVinyl')) {
+      // 保留当前位移 / 倾斜让它在原地淡出；拖拽类立刻撤掉
+      holdVinylDragForExit(st.el);
+    } else {
+      resetVinylDragVisuals();
+    }
+    return;
+  }
+  if (action === 'prev' || action === 'next') {
+    if (triggerPlayerAction(action)) {
+      resetVinylDragVisuals();
+      dealVinylCard(action);
+    } else {
+      resetVinylDragVisuals();
+    }
+    return;
+  }
+  resetVinylDragVisuals();
+}
+
+function onVinylPointerCancel(e) {
+  const st = vinylPointer;
+  if (!st || e.pointerId !== st.pointerId) return;
+  cancelVinylPointer();
+}
+
+// 站点不给封面绑 click；这里只负责吞掉原生 / 站点 click，真正的点击在 pointerup 处理，避免手势之后重复触发。
 function onVinylCoverClick(e) {
   if (!vinylIsActive()) return;
   const el = e.target && e.target.nodeType === 1 ? e.target : null;
   if (!el || !el.closest(COVER_SELECTOR)) return;
   if (el.closest('button, a, input, [role="button"]')) return;
-  if (el.closest(VINYL_CLICK_BLOCKERS)) return;
-  if (!triggerPlayerAction('playPause')) return;
+  if (vinylBlocked(el)) return;
   e.preventDefault();
   e.stopPropagation();
 }
 
-// document_start 时 body 可能还没解析出来：监听器先挂（document 一直在），节点等 body 有了再建，
-// 由 applyVinylActive / boot.js 的同步补上——不能因为 body 为 null 就整个 return 掉。
-function ensureVinylNavEl() {
-  if (vinylNavEl || !document.body) return;
-  vinylNavEl = buildVinylNav();
-  document.body.appendChild(vinylNavEl);
+function onVinylDragStart(e) {
+  if (!vinylIsActive()) return;
+  const el = e.target && e.target.nodeType === 1 ? e.target : null;
+  if (el && el.closest(COVER_SELECTOR)) e.preventDefault();
 }
 
-function startVinylNav() {
-  if (!vinylCoverClick) {
-    vinylCoverClick = onVinylCoverClick;
-    document.addEventListener('click', vinylCoverClick, false);
+function onVinylWindowBlur() {
+  if (vinylPointer) cancelVinylPointer();
+}
+
+function startVinylGestures() {
+  if (vinylPointerDownHandler) return;
+  vinylPointerDownHandler = onVinylPointerDown;
+  vinylPointerMoveHandler = onVinylPointerMove;
+  vinylPointerUpHandler = onVinylPointerUp;
+  vinylPointerCancelHandler = onVinylPointerCancel;
+  vinylCoverClick = onVinylCoverClick;
+  vinylDragStartSuppress = onVinylDragStart;
+  vinylBlurHandler = onVinylWindowBlur;
+  document.addEventListener('pointerdown', vinylPointerDownHandler, true);
+  document.addEventListener('click', vinylCoverClick, true);
+  document.addEventListener('dragstart', vinylDragStartSuppress, true);
+  window.addEventListener('blur', vinylBlurHandler);
+}
+
+function stopVinylGestures() {
+  if (vinylPointerDownHandler) {
+    document.removeEventListener('pointerdown', vinylPointerDownHandler, true);
+    unbindVinylPointerListeners();
+    vinylPointerDownHandler = null;
+    vinylPointerMoveHandler = null;
+    vinylPointerUpHandler = null;
+    vinylPointerCancelHandler = null;
   }
-  ensureVinylNavEl();
-}
-
-function stopVinylNav() {
   if (vinylCoverClick) {
-    document.removeEventListener('click', vinylCoverClick, false);
+    document.removeEventListener('click', vinylCoverClick, true);
     vinylCoverClick = null;
   }
-  if (vinylNavEl) {
-    vinylNavEl.remove();
-    vinylNavEl = null;
+  if (vinylDragStartSuppress) {
+    document.removeEventListener('dragstart', vinylDragStartSuppress, true);
+    vinylDragStartSuppress = null;
   }
+  if (vinylBlurHandler) {
+    window.removeEventListener('blur', vinylBlurHandler);
+    vinylBlurHandler = null;
+  }
+  if (vinylDealTimer) {
+    clearTimeout(vinylDealTimer);
+    vinylDealTimer = 0;
+  }
+  if (vinylDealRaf) {
+    cancelAnimationFrame(vinylDealRaf);
+    vinylDealRaf = 0;
+  }
+  cancelVinylPointer();
+  document.documentElement.classList.remove('hush-vinyl-deal-next', 'hush-vinyl-deal-prev');
 }

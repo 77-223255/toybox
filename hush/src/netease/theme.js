@@ -568,9 +568,24 @@ function skinCss() {
     width: min(56vh, 56vw) !important;
     height: min(56vh, 56vw) !important;
     display: block !important;
+    box-sizing: border-box !important;
+    padding: 0 !important;
+    border-radius: 12px !important;
+    background: none !important;
+    /* 悬浮封面：Apple Music / Spotify 式软阴影 + 很淡的封面主色外发光，不加任何边框 */
+    box-shadow:
+      0 20px 44px rgba(0,0,0,.55),
+      0 4px 14px rgba(0,0,0,.35),
+      0 0 90px rgba(var(--hush-track-rgb, 255, 122, 89), .20) !important;
+    translate: var(--hush-vinyl-dx, 0px) var(--hush-vinyl-dy, 0px) !important;
+    rotate: var(--hush-vinyl-rot, 0deg) !important;
     /* 播放 / 暂停用 scale 属性表达（和站点的 transform 不打架）：播放满幅，暂停 / 停止缩 1/3 */
     scale: 0.67;
-    transition: scale ${DRAWER_MOTION}, translate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+    transition:
+      scale ${DRAWER_MOTION},
+      translate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1),
+      rotate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 0.25s ease !important;
   }
   html.hush-playing body [class*="VinylCoverContainer"],
   html.hush-playing body [class*="VoiceCoverContainer"] {
@@ -581,6 +596,8 @@ function skinCss() {
     height: 100% !important;
     padding-bottom: 0 !important;
     position: relative !important;
+    overflow: hidden !important;
+    border-radius: 12px !important;
   }
   /* 唱臂 + 两层黑胶唱片层隐藏，只留专辑封面 */
   html body [class*="VinylCoverContainer"] [class*="handle"],
@@ -611,17 +628,36 @@ function skinCss() {
     height: min(56vh, 56vw) !important;
     margin: 0 !important;
     padding: 0 !important;
-    border-radius: 8px !important;
+    border-radius: 12px !important;
     overflow: hidden !important;
     pointer-events: auto !important;
+    position: relative !important;
     background-size: cover !important;
     background-position: center !important;
     transform: translateY(0) !important;
+    translate: var(--hush-vinyl-dx, 0px) var(--hush-vinyl-dy, 0px) !important;
+    rotate: var(--hush-vinyl-rot, 0deg) !important;
+    transition:
+      translate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1),
+      rotate 0.42s cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 0.25s ease !important;
+    box-shadow:
+      0 20px 44px rgba(0,0,0,.55),
+      0 4px 14px rgba(0,0,0,.35),
+      0 0 90px rgba(var(--hush-track-rgb, 255, 122, 89), .20) !important;
+  }
+  html body [class*="VoiceCoverContainer"] .cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
   }
   html body [class*="VoiceCoverContainer"] .cover img {
     width: 100% !important;
     height: 100% !important;
-    border-radius: 8px !important;
+    border-radius: 12px !important;
     object-fit: cover !important;
     animation: none !important;
   }
@@ -633,15 +669,23 @@ function skinCss() {
     position: absolute !important;
     inset: 0 !important;
     margin: auto !important;
-    border-radius: 8px !important;
+    border-radius: 12px !important;
     overflow: hidden !important;
     transform: none !important;
     animation: none !important;
     width: 100% !important;
     height: 100% !important;
   }
+  html body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
+  }
   html body [class*="VinylCoverContainer"] [class*="CenterImg"] img {
-    border-radius: 8px !important;
+    border-radius: 12px !important;
   }
   /* 歌词 / 右侧信息 / 右侧操作列 / 空列 全部隐藏（都是直接子元素） */
   html body [class*="VinylPageLayoutContainer"] > :is(.display, .side, .center) {
@@ -669,6 +713,7 @@ function skinCss() {
   html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"] [class*="CenterImg"],
   /* 序号列只放开播放键 / 动图，.text 让站点自己的 visibility:var() 决定
      （当前播放行的序号本来就是 hidden，别在退场时硬翻成 visible） */
+  html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"] div.tr [class*="styledIndexCellCls"] > *:not(.text),
   html.hush-vinyl-leaving [class*="should-hide-under-vinyl-mode"] [class*="styledIndexCellCls"] > *:not(.text) {
     visibility: visible !important;
     transition: none !important;
@@ -688,8 +733,9 @@ function skinCss() {
      不能 display:none：player.js 的 pickPlayerButton() 靠 isLaidOut 挑按钮，藏布局会弄死键盘 ↓ / ← / → 和左右边条点按切歌，
      只能透明 + 不接鼠标。html.hush-vinyl-active 由 player.js 维护。 ── */
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] .side,
-  html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] button,
-  html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] > div,
+  html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="left-side"],
+  html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] button:not(.slider-vinyl):not(:has(.slider-vinyl)),
+  html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="middle"] > div:not(.slider-vinyl):not(:has(.slider-vinyl)),
   html.hush-vinyl-active [class*="VinylPageBarWrapper"] [class*="right-side"] {
     opacity: 0 !important;
     transform: translateY(12px) !important;
@@ -697,6 +743,7 @@ function skinCss() {
   }
   /* ── 全屏底栏：完全不要玻璃；整条 bar 透明且不接鼠标（里面已无可见可点元素），只剩进度条。 ── */
   html:is(.hush-vinyl-active, .hush-vinyl-leaving) [class*="VinylPageBarWrapper"] {
+    display: flex !important;
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
@@ -729,68 +776,60 @@ function skinCss() {
   html.hush-vinyl-active:not(.hush-vinyl-leaving) [class*="StyledSliderContainer"].slider-vinyl:hover {
     opacity: 1;
   }
-  /* ── 全屏交互：没有可见控件。顶部整条横带（8vmin）= 退出，左右边条（18vmin，需在顶部横带之下、进度条之上）= 切歌。
-     进哪一块，封面就朝反方向让封面宽度的 8%；对应点击层可点。 ── */
-  #hush-vinyl-nav {
-    position: fixed;
-    inset: 0;
-    z-index: 1002;
-    pointer-events: none;
+  /* ── 全屏手势：没有热区、没有可见控件。点封面 = 播放 / 暂停；左右拖 = 上一首 / 下一首；向下拖 = 退出。
+     静止时封面不倾斜不移动，只有手势期间才通过这四个变量倾斜 / 位移；命中阈值时 .hush-vinyl-armed 加强光晕。 ── */
+  html.hush-vinyl-active body [class*="VinylCoverContainer"],
+  html.hush-vinyl-active body [class*="VoiceCoverContainer"] .cover {
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
-  html:not(.hush-vinyl-active) #hush-vinyl-nav {
-    display: none;
+  html.hush-vinyl-dragging body [class*="VinylCoverContainer"],
+  html.hush-vinyl-dragging body [class*="VoiceCoverContainer"] .cover {
+    transition: none !important;
+    cursor: grabbing;
   }
-  /* 左侧 / 右侧点击层：从屏幕边缘到封面边缘；上让顶部退出横带（8vmin）、下让进度条（5vmin，最小 28px） */
-  #hush-vinyl-nav .hush-vinyl-hit {
-    position: absolute;
-    top: max(44px, 8vmin);
-    bottom: max(28px, 5vmin);
-    width: calc(50% - 28vmin);
-    pointer-events: none;
-    cursor: pointer;
+  html.hush-vinyl-armed body [class*="VinylCoverContainer"],
+  html.hush-vinyl-armed body [class*="VoiceCoverContainer"] .cover {
+    box-shadow:
+      0 26px 54px rgba(0,0,0,.62),
+      0 8px 20px rgba(0,0,0,.40),
+      0 0 120px rgba(var(--hush-track-rgb, 255, 122, 89), .42) !important;
   }
-  #hush-vinyl-nav .hush-vinyl-hit-prev {
-    left: 0;
+  html.hush-vinyl-armed body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"]::after,
+  html.hush-vinyl-armed body [class*="VoiceCoverContainer"] .cover::after {
+    box-shadow:
+      inset 0 0 0 1px rgba(255,255,255,.18),
+      inset 0 0 32px rgba(var(--hush-track-rgb, 255, 122, 89), .16) !important;
   }
-  #hush-vinyl-nav .hush-vinyl-hit-next {
-    right: 0;
+  /* 切歌成功后的“发新牌”入场：从拖拽方向的另一侧弹回来；只动内层画芯，不跟外层拖拽变量打架。 */
+  @keyframes hush-deal-next {
+    from { translate: -9% 0; rotate: -2deg; scale: .97; opacity: .62; }
+    to { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
   }
-  /* 顶部一整条横带 = 退出（全宽） */
-  #hush-vinyl-nav .hush-vinyl-hit-exit {
-    top: 0;
-    bottom: auto;
-    left: 0;
-    right: 0;
-    width: auto;
-    height: max(44px, 8vmin);
+  @keyframes hush-deal-prev {
+    from { translate: 9% 0; rotate: 2deg; scale: .97; opacity: .62; }
+    to { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
   }
-  html.hush-vinyl-side-left #hush-vinyl-nav .hush-vinyl-hit-prev,
-  html.hush-vinyl-side-right #hush-vinyl-nav .hush-vinyl-hit-next,
-  html.hush-vinyl-side-exit #hush-vinyl-nav .hush-vinyl-hit-exit {
-    pointer-events: auto;
+  html.hush-vinyl-deal-next body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"] {
+    animation: hush-deal-next 340ms cubic-bezier(0.22, 0.8, 0.24, 1) both !important;
   }
-  /* 封面朝鼠标所在侧的反方向让一下：左条 → 右移，右条 → 左移，顶部 → 下移。距离 = 封面宽度的 8%。 */
-  html.hush-vinyl-side-left body [class*="VinylCoverContainer"],
-  html.hush-vinyl-side-left body [class*="VoiceCoverContainer"] {
-    translate: calc(min(56vh, 56vw) * 0.08) 0;
+  html.hush-vinyl-deal-prev body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"] {
+    animation: hush-deal-prev 340ms cubic-bezier(0.22, 0.8, 0.24, 1) both !important;
   }
-  html.hush-vinyl-side-right body [class*="VinylCoverContainer"],
-  html.hush-vinyl-side-right body [class*="VoiceCoverContainer"] {
-    translate: calc(min(56vh, 56vw) * -0.08) 0;
+  html.hush-vinyl-deal-next body [class*="VoiceCoverContainer"] .cover img {
+    animation: hush-deal-next 340ms cubic-bezier(0.22, 0.8, 0.24, 1) both !important;
   }
-  html.hush-vinyl-side-exit body [class*="VinylCoverContainer"],
-  html.hush-vinyl-side-exit body [class*="VoiceCoverContainer"] {
-    translate: 0 calc(min(56vh, 56vw) * 0.08);
-  }
-  html.hush-vinyl-leaving #hush-vinyl-nav {
-    opacity: 0;
-    transition: opacity 180ms ease-out;
+  html.hush-vinyl-deal-prev body [class*="VoiceCoverContainer"] .cover img {
+    animation: hush-deal-prev 340ms cubic-bezier(0.22, 0.8, 0.24, 1) both !important;
   }
   /* 退出全屏：全屏那一层先淡出，等它透明了再撤 .hush-vinyl-active。
      我们的 !important 几何（.cover-area 铺满视口、封面固定 min(56vh,56vw)）把站点自己的退场动画压住了，时长与 player.js 的 VINYL_LEAVE_SWAP / VINYL_LEAVE_TOTAL 对齐，别提前撤类。 */
   html.hush-vinyl-leaving body [class*="VinylCoverContainer"],
   html.hush-vinyl-leaving body [class*="VoiceCoverContainer"],
   html.hush-vinyl-leaving [class*="VinylPageBarWrapper"],
+  html.hush-vinyl-leaving body [class*="StyledSliderContainer"].slider-vinyl,
   html.hush-vinyl-leaving .slider-vinyl {
     opacity: 0 !important;
     transition: opacity 180ms ease-out !important;
@@ -880,10 +919,20 @@ function skinCss() {
     /* 用 top 而不是 transform：祖先跑 transform 会让后代搜索框的 backdrop-filter 延后到动画结束才画出来；top 走布局重绘（只这一条 72px 条）。 */
     transition: top ${DRAWER_MOTION} !important;
   }
-  html:not(.hush-header-show) body div:has(> [class*="HeaderRow"]),
-  html.hush-vinyl-active body div:has(> [class*="HeaderRow"]) {
+  html:not(.hush-header-show) body div:has(> [class*="HeaderRow"]) {
     top: -80px !important;
     pointer-events: none !important;
+  }
+  /* 全屏里搜索框同样可以从顶部滑出：应用 .hush-header-show 时恢复被 should-hide-under-vinyl-mode 藏掉的顶栏 */
+  html.hush-vinyl-active.hush-header-show body div:has(> [class*="HeaderRow"]) {
+    top: 0 !important;
+    z-index: 1005 !important;
+  }
+  html.hush-vinyl-active.hush-header-show body div:has(> [class*="HeaderRow"]),
+  html.hush-vinyl-active.hush-header-show body [class*="HeaderRow"] {
+    visibility: visible !important;
+    content-visibility: visible !important;
+    pointer-events: auto !important;
   }
 
   /* ── 歌单 / 专辑页下拉时顶部浮出的粘性操作条：隐藏；页头本身照旧。 ── */
@@ -894,6 +943,20 @@ function skinCss() {
   /* ── 全屏顶栏（站点自己的左上角退出按钮 .page-header）：直接隐藏；Esc 仍可退出（见 player.js）。 ── */
   html.hush-vinyl-active .page-header {
     display: none !important;
+  }
+  /* 减少动效偏好：全屏发牌 / 拖拽弹簧直接走淡入或即时状态，不做大幅位移 / 过冲。 */
+  @media (prefers-reduced-motion: reduce) {
+    html.hush-vinyl-deal-next body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"],
+    html.hush-vinyl-deal-prev body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"],
+    html.hush-vinyl-deal-next body [class*="VoiceCoverContainer"] .cover img,
+    html.hush-vinyl-deal-prev body [class*="VoiceCoverContainer"] .cover img {
+      animation: none !important;
+    }
+    html body [class*="VinylCoverContainer"],
+    html body [class*="VoiceCoverContainer"],
+    html body [class*="VoiceCoverContainer"] .cover {
+      transition-duration: 0.01ms !important;
+    }
   }
 `;
   return skinCssCache;

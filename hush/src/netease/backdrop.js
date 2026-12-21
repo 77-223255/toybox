@@ -266,6 +266,11 @@ async function updateBackdropCover() {
     backdropHasCover = true;
     backdrop.setCover(img);
     applyBackdropTuning();
+    if (backdropFrozen) {
+      // 冻结在首帧时也要用正 dt 把 crossfade 推进完，否则会停在占位调色板
+      flushBackdropCrossfade();
+      backdropQuiet(() => backdrop.renderOnce(0));
+    }
   } catch {
     // 旧请求失败不能让新一轮吃退避
     if (run === backdropRun) {
@@ -430,10 +435,9 @@ function buttonPaused() {
   if (!btn) return null;
   // 先读 class / aria-label / title，认不出才读 innerHTML（贵一个量级）。
   const icon = btn.querySelector('[class*="cmd-icon"], i, svg');
+  // 不要拼 btn 自身 class：「play-pause-btn」里天然含 pause，会误判成一直在播放
   const cheap =
     (icon ? icon.getAttribute('class') || '' : '') +
-    ' ' +
-    (btn.getAttribute('class') || '') +
     ' ' +
     (btn.getAttribute('aria-label') || '') +
     ' ' +
@@ -463,7 +467,7 @@ function flushBackdropCrossfade() {
   if (!backdrop) return false;
   let ran = false;
   backdropQuiet(() => {
-    for (let i = 0; i < 4 && (backdrop.pendingHold || backdrop.crossfadeProgress < 1); i++) {
+    for (let i = 0; i < 8 && (backdrop.pendingHold || backdrop.crossfadeProgress < 1); i++) {
       backdrop.renderOnce(0.12);
       ran = true;
     }
@@ -529,7 +533,6 @@ function onBackdropVisibility() {
 }
 
 function startPlaybackSync() {
-  backdropFrozen = false;
   // 画布尺寸变化会清空冻结内容；amlbg 只听 window resize，这里盯 canvas 补帧。
   if (!canvasResizeObserver && typeof ResizeObserver === 'function' && backdrop) {
     canvasResizeObserver = new ResizeObserver(() => {
@@ -623,6 +626,8 @@ function startBackdrop() {
   // 首次同步可能早于画布创建，那一次 tuning 是空跑的，不能只依赖换封面时补。
   applyBackdropTuning();
   updateBackdropCover();
+  // 画布刚建好后再同步一次播放状态：首屏若已暂停要立刻冻结并挂上 canvas ResizeObserver
+  startPlaybackSync();
 }
 
 function stopBackdrop() {

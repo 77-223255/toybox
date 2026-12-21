@@ -126,10 +126,12 @@ const HN_CSS = `
 
 function applyStyle() {
   if (document.getElementById(STYLE_ID)) return;
+  const parent = document.head || document.documentElement;
+  if (!parent) return;
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = HN_CSS;
-  (document.head || document.documentElement).appendChild(style);
+  parent.appendChild(style);
 }
 
 function removeStyle() {
@@ -137,12 +139,30 @@ function removeStyle() {
   if (style) style.remove();
 }
 
+let hnRootWait = null;
+
 function enable() {
+  if (!document.head && !document.documentElement) {
+    if (!hnRootWait) {
+      hnRootWait = new MutationObserver(() => {
+        if (!document.documentElement) return;
+        hnRootWait.disconnect();
+        hnRootWait = null;
+        enable();
+      });
+      hnRootWait.observe(document, { childList: true });
+    }
+    return;
+  }
   applyStyle();
   lsSet(MIRROR_KEY, '1');
 }
 
 function disable() {
+  if (hnRootWait) {
+    hnRootWait.disconnect();
+    hnRootWait = null;
+  }
   removeStyle();
   lsSet(MIRROR_KEY, '0');
 }
@@ -152,10 +172,13 @@ function getConfig() {
 }
 
 // 没写过镜像（首次安装 / 刚升级）按「开」算：插件默认就是开的，别让它先闪一下浅色。
-if (lsGet(MIRROR_KEY) !== '0') applyStyle();
+if (lsGet(MIRROR_KEY) !== '0') enable();
+
+let hnToggledByUser = false;
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'updateHnConfig') {
+    hnToggledByUser = true;
     if (request.enabled) enable();
     else disable();
     sendResponse({ success: true });
@@ -164,6 +187,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 (async function init() {
   const config = await getConfig();
+  if (hnToggledByUser) return;
   if (config.enabled) enable();
   else disable();
 })();
