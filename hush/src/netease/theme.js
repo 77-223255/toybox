@@ -776,7 +776,7 @@ function skinCss() {
   html.hush-vinyl-active:not(.hush-vinyl-leaving) [class*="StyledSliderContainer"].slider-vinyl:hover {
     opacity: 1;
   }
-  /* ── 全屏手势：没有热区、没有可见控件。点封面 = 播放 / 暂停；左右拖 = 上一首 / 下一首；向下拖 = 退出。
+  /* ── 全屏手势：没有热区、没有可见控件。点封面 = 播放 / 暂停；向左拖 = 下一首，向右拖 = 上一首；向下拖 = 退出。
      静止时封面不倾斜不移动，只有手势期间才通过这四个变量倾斜 / 位移；命中阈值时 .hush-vinyl-armed 加强光晕。 ── */
   html.hush-vinyl-active body [class*="VinylCoverContainer"],
   html.hush-vinyl-active body [class*="VoiceCoverContainer"] .cover {
@@ -805,11 +805,11 @@ function skinCss() {
   }
   /* 切歌成功后的“发新牌”入场：从拖拽方向的另一侧弹回来；只动内层画芯，不跟外层拖拽变量打架。 */
   @keyframes hush-deal-next {
-    from { translate: -9% 0; rotate: -2deg; scale: .97; opacity: .62; }
+    from { translate: 9% 0; rotate: 2deg; scale: .97; opacity: .62; }
     to { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
   }
   @keyframes hush-deal-prev {
-    from { translate: 9% 0; rotate: 2deg; scale: .97; opacity: .62; }
+    from { translate: -9% 0; rotate: -2deg; scale: .97; opacity: .62; }
     to { translate: 0 0; rotate: 0deg; scale: 1; opacity: 1; }
   }
   html.hush-vinyl-deal-next body [class*="VinylCoverContainer"] [class*="CenterImg"][class*="Cover"] {

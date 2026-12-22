@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hush",
-  "version": "7.8.1",
+  "version": "7.8.2",
   "description": "Hush — glassy dark Netease WebPlayer with an English sidebar, a cover-coloured flowing backdrop, a minimal full-screen view with arrow-key playback, plus dark, large-type Hacker News.",
   "permissions": [
     "activeTab",

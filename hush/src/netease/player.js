@@ -548,7 +548,7 @@ function stopKeyboard() {
 }
 
 // 全屏手势：没有可见按钮，也没有屏幕边缘热区。
-// 轻点封面 = 播放 / 暂停；左右拖 = 上一首 / 下一首；向下拖 = 退出全屏。
+// 轻点封面 = 播放 / 暂停；向左拖 = 下一首，向右拖 = 上一首；向下拖 = 退出全屏。
 // 只有拖拽期间封面才倾斜 / 位移 / 加强光晕，静止时保持端正；外观在 skinCss()。
 // 覆盖层 / 侧板 / 菜单开着时，手势不算播放控制（先把菜单关掉再说）
 const VINYL_CLICK_BLOCKERS = MODAL_SELECTOR + ', [class*="StyledMenu"]';
@@ -816,7 +816,7 @@ function applyVinylDragState(st, dx, dy) {
     setVinylDragVars(st.el, eff, dy * 0.12, rot);
     const cold = adx >= th || (Math.abs(st.vx) > VINYL_FLICK_VX && adx > VINYL_MIN_FLICK_DIST);
     armed = st.armed ? adx >= th * 0.82 || cold : cold;
-    st.action = dx > 0 ? 'next' : 'prev';
+    st.action = dx < 0 ? 'next' : 'prev';
   } else {
     const th = vinylDragThresholdY();
     const up = dy < 0;
