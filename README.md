@@ -13,6 +13,14 @@
 - 🧸 **[`avatar_generator`](./avatar_generator/)** — 抽象头像生成器：递归矩形分割 + matplotlib 色图，Tkinter 实时预览。
 - 🧸 **[`synthesizer`](./synthesizer/)** — FM 声音合成器：MATLAB 课程作业，振荡器与调制器可任意组合，突破 DX7 的 32 种固定算法。
 
+
+### 已归档的独立仓库（不再维护）
+
+- 🧸 **[omaread](https://github.com/77-223255/omaread)** — 终端 EPUB 阅读器（Rust TUI）。
+- 🧸 **[reamarchy](https://github.com/77-223255/reamarchy)** — REAPER ↔ Omarchy 主题集成（SWELL 配色 + 位图热重载）。
+- 🧸 **[VTS](https://github.com/77-223255/VTS)** — Vertical Tab Switcher，带缩略图预览的标签页切换扩展。
+- 🧸 **[pib](https://github.com/77-223255/pib)** — 极简 pi 终端风格 Web UI（已由 Pi Roam 接替）。
+
 ---
 
 <sub>MIT © 2026 Enze Shi · 详见 [LICENSE](./LICENSE)</sub>
