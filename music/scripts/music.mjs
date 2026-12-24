@@ -1,20 +1,38 @@
 #!/usr/bin/env node
-// ncm-cli — one small CLI over the NetEase Cloud Music web API.
+// music — one small CLI over NetEase Cloud Music and public playlist catalogues.
 // Every command prints a single JSON object on stdout; errors go to stderr with exit 1.
 //
-//   node ncm-cli.mjs auth | me | search | songs | album | artist | playlist
-//                    | lyrics | create | add | del | clear | rename
+//   node music.mjs auth | me | search | songs | album | artist | playlist | lyrics
+//                  | create | add | del | clear | rename | like | album-sub
+//                  | sources | find | get | match
 //
-// Run `node ncm-cli.mjs help` for the full list.
+// Run `node music.mjs help` for the full list.
 import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { SourceError } from './core.mjs';
 import { api, apiGet, apiPost, authed, norm, chunk, SESSION_FILE, RATE_HINT } from './ncm.mjs';
 import { search as searchLadder, resolve, brief } from './match.mjs';
 
 const MIN_NODE = [26, 15, 1];
 const node = process.versions.node.split('.').map(Number);
 if (node[0] < MIN_NODE[0] || (node[0] === MIN_NODE[0] && (node[1] < MIN_NODE[1] || (node[1] === MIN_NODE[1] && node[2] < MIN_NODE[2])))) {
-  console.error(`ncm-cli: Node ${MIN_NODE.join('.')}+ is required (running ${process.versions.node})`);
+  console.error(`music: Node ${MIN_NODE.join('.')}+ is required (running ${process.versions.node})`);
   process.exit(1);
+}
+
+// Node's fetch ignores http(s)_proxy unless NODE_USE_ENV_PROXY was set at startup.
+// Re-exec once so a plain `node music.mjs ...` also works behind a proxy.
+if (
+  !process.env.NODE_USE_ENV_PROXY &&
+  (process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY)
+) {
+  const child = spawnSync(process.execPath, process.argv.slice(1), {
+    stdio: 'inherit',
+    env: { ...process.env, NODE_USE_ENV_PROXY: '1' },
+  });
+  process.exit(child.status ?? 1);
 }
 
 const TYPES = { song: 1, album: 10, artist: 100, playlist: 1000 };
@@ -49,6 +67,17 @@ function requireAuth() {
   if (!authed) die(`not logged in: no MUSIC_U cookie (looked at $NCM_COOKIE, $NCM_SESSION, ${SESSION_FILE})`);
 }
 
+const SOURCES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sources');
+const knownSources = () =>
+  fs.readdirSync(SOURCES).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).sort();
+async function loadSource(id) {
+  if (!knownSources().includes(id)) die(`unknown source: ${id}`, { have: knownSources() });
+  const mod = await import(new URL(`sources/${id}.mjs`, import.meta.url));
+  const source = mod.default;
+  if (!source || typeof source.get !== 'function') die(`source ${id} has no get()`);
+  return source;
+}
+
 async function trackByIds(ids) {
   const out = [];
   for (const part of chunk(ids, 100)) {
@@ -76,12 +105,15 @@ async function playlistFull(id) {
 const cmd = {
   help() {
     return {
-      usage: 'node ncm-cli.mjs <command> [args] [--flags]',
+      usage: 'node music.mjs <command> [args] [--flags]',
       commands: {
+        sources: 'external playlist sources (deezer/apple/bandcamp)',
+        'find <source> <term> [--limit 30]': 'search external playlists (deezer/apple)',
+        'get <source> <id> [--limit 0]': 'external playlist/album tracks (0 = all)',
         auth: 'who is logged in (no args)',
         me: 'account + own playlists',
         'search <query>': '--type song|album|artist|playlist  --limit 10  (walks GET fallbacks when throttled)',
-        'match --file tracks.json': 'resolve tracks (playlists/ shape) to song ids; --limit 12 --add <playlistId>',
+        'match --file tracks.json': 'resolve tracks (name/artists/album/durationMs) to song ids; --limit 12 --add <playlistId>',
         'like <songId...>': 'heart songs; --undo unhearts. ~20 in a row, then netease throttles',
         'artist-albums <artistId>': 'an artist discography (album ids) — the cheap way to find albums',
         'album-sub <albumId...>': 'save albums to the library; `album-sublist` lists them',
@@ -98,6 +130,34 @@ const cmd = {
       },
       auth: `cookie from $NCM_COOKIE, $NCM_SESSION, or ${SESSION_FILE}`,
     };
+  },
+
+  async sources() {
+    const out = [];
+    for (const id of knownSources()) {
+      const s = await loadSource(id);
+      out.push({ id: s.id ?? id, label: s.label ?? id, search: typeof s.search === 'function' });
+    }
+    return { ok: true, sources: out };
+  },
+
+  async find({ args, flags }) {
+    const [source, ...rest] = args;
+    const term = rest.join(' ').trim();
+    if (!source || !term) die('find needs <source> <term>');
+    const s = await loadSource(source);
+    if (typeof s.search !== 'function') die(`${source} cannot search; pass an id to get`);
+    const limit = Number(flags.limit ?? 30);
+    const items = (await s.search(term, { limit })) ?? [];
+    return { ok: true, source, query: term, count: items.length, items: limit > 0 ? items.slice(0, limit) : items };
+  },
+
+  async get({ args, flags }) {
+    const [source, id] = args;
+    if (!source || !id) die('get needs <source> <id>');
+    const s = await loadSource(source);
+    const limit = Number(flags.limit ?? 0);
+    return { ok: true, source, ...(await s.get(id, { limit })) };
   },
 
   async auth() {
@@ -251,10 +311,10 @@ const cmd = {
   },
 
   /** Heart (or unheart) songs. Netease starts refusing after ~20 in a row. */
-  async like({ args }) {
+  async like({ args, flags }) {
     requireAuth();
-    const undo = args.includes('--undo');
-    const ids = args.filter((a) => !a.startsWith('--'));
+    const undo = Boolean(flags.undo);
+    const ids = args;
     if (!ids.length) die('like needs at least one song id (--undo to unheart)');
     const acc = await api('/nuser/account/get');
     const uid = String(acc.profile?.userId ?? '');
@@ -460,11 +520,15 @@ function readIdFile(file) {
 
 const [command = 'help', ...rest] = process.argv.slice(2);
 const handler = cmd[command];
-if (!handler) die(`unknown command: ${command} (try: node ncm-cli.mjs help)`);
+if (!handler) die(`unknown command: ${command} (try: node music.mjs help)`);
 const { args, flags } = parseArgs(rest);
 try {
   const out = await handler({ args, flags });
   console.log(JSON.stringify(out, null, 2));
 } catch (err) {
-  die(err.message, err.auth ? { hint: 'cookie expired or missing — see SKILL.md → auth' } : undefined);
+  die(err.message, {
+    ...(err instanceof SourceError ? {} : { type: err.name }),
+    ...(err.url ? { url: err.url } : {}),
+    ...(err.auth ? { hint: 'cookie expired or missing — see SKILL.md → auth' } : err.hint ? { hint: err.hint } : {}),
+  });
 }
